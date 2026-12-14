@@ -1,7 +1,5 @@
 import "dotenv/config";
 import crypto from "node:crypto";
-import dns from "node:dns/promises";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -16,8 +14,10 @@ import {
   getImageEmbedding,
   getMlEvaluationMetrics,
   getTextEmbedding,
+  getValidatedRfThreshold,
   predictFuturePrice,
   verifyVisualProductCandidates,
+  warmUpMlPipeline,
 } from "./src/services/mlClient.js";
 import { isEmailConfigured } from "./src/services/alertService.js";
 import {
@@ -53,6 +53,11 @@ import {
   scoreCanonicalProductMatch,
 } from "./src/engine/canonicalProduct.js";
 import { searchAllRetailersInParallel } from "./src/services/retailerAdapters.js";
+import { safeExternalFetch } from "./src/services/networkGuard.js";
+import {
+  isValidRetailerProductUrl,
+  verifyRetailerOfferOnServer,
+} from "./src/services/priceVerifier.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3e3;
@@ -166,6 +171,19 @@ function normalizeUpstreamGeminiError(err) {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+async function withTimeout(promise, ms, fallbackValue = null) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fallbackValue), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 async function tryGroundedVisualComparison(ai, userParts) {
   if (Date.now() < groundingCooldownUntil) {
     return { response: null, groundingRateLimited: true };
@@ -268,532 +286,8 @@ Respond with ONLY a valid JSON object (no markdown):
   }
   return null;
 }
-const LIVE_STORE_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-  "Accept-Language": "en-IN,en;q=0.9"
-};
-const MATCH_STOPWORDS = /* @__PURE__ */ new Set([
-  "with", "for", "and", "the", "from", "pack", "india", "indian", "online", "price",
-  "original", "genuine", "latest", "new", "best", "buy", "upto", "compatible",
-  "men", "mens", "women", "womens", "unisex", "boys", "girls", "kids", "kid",
-  "boy", "girl", "ladies", "lady", "female", "male", "baby", "babies", "toddler",
-  "toddlers", "infant", "ideal", "gift", "gifts", "month", "months", "year", "years",
-  "cm", "mm", "pcs", "piece", "pieces", "size", "color", "colour", "label", "brand",
-  "collection", "style", "stylish", "trendy", "fashion", "fashionable", "designer",
-  "fancy", "luxury", "elegant", "classy", "beautiful", "gorgeous", "modern",
-  "casual", "formal", "festive", "party", "partywear", "wedding", "bridal", "evening",
-  "daily", "everyday", "office", "college", "travel", "regular", "wear", "occasion",
-  "hand", "shoulder", "crossbody", "chain", "strap", "straps", "detachable",
-  "adjustable", "removable", "convertible", "spacious", "compact", "flap", "zip",
-  "zipper", "zippered", "pocket", "pockets", "compartment", "compartments", "closure",
-  "clasp", "buckle", "lock", "material", "faux", "vegan", "matte", "glossy", "shiny",
-  "shimmer", "sparkle", "metallic", "textured", "printed", "solid", "plain", "embossed",
-  "embroidered", "beaded", "satin", "silk", "jute", "canvas", "nylon", "denim", "wool",
-  "linen", "rayon", "chiffon", "georgette", "viscose", "premium", "comfort",
-  "comfortable", "lightweight", "breathable", "support",
-  "black", "white", "blue", "red", "green", "pink", "grey", "gray", "silver", "gold",
-  "golden", "champagne", "beige", "brown", "navy", "olive", "yellow", "orange",
-  "purple", "maroon", "burgundy", "cream", "ivory", "peach", "teal", "tan",
-  "lavender", "rosegold", "multicolor", "multi",
-  "soft", "pu", "ball", "certified", "aluminium", "aluminum", "titanium", "mah",
-  "leather", "cotton", "polyester", "synthetic", "mesh", "rubber", "magnetic",
-  "portable", "fast", "charging", "slim", "durable", "edition", "cute", "super",
-  "huggable", "washable", "quality", "plush", "stuffed", "plushie", "cuddly",
-  "lovable", "adorable", "extra"
-]);
-const SERVER_GENERIC_CATEGORY_WORDS = /* @__PURE__ */ new Set([
-  "shoe", "shoes", "running", "sports", "sport", "walking", "casual", "sneaker", "sneakers",
-  "sandal", "sandals", "slipper", "slippers", "boot", "boots", "footwear", "training", "gym",
-  "heel", "heels", "flat", "flats", "wedge", "wedges", "loafer", "loafers", "mule", "mules",
-  "moccasin", "oxford", "derby", "clog", "clogs", "flipflop", "flipflops", "chappal", "jutti",
-  "mojari", "kolhapuri",
-  "shirt", "tshirt", "kurta", "kurti", "dress", "saree", "jeans", "trouser", "trousers",
-  "jacket", "hoodie", "top", "skirt", "palazzo", "anarkali", "ethnic", "clothing",
-  "lehenga", "blouse", "gown", "jumpsuit", "romper", "shrug", "cardigan", "sweater",
-  "sweatshirt", "blazer", "coat", "tunic", "camisole", "legging", "leggings", "jegging",
-  "jeggings", "short", "shorts", "trackpant", "trackpants", "jogger", "joggers", "pyjama",
-  "pajama", "nightwear", "lingerie", "innerwear", "activewear", "swimwear",
-  "headphone", "headphones", "earphone", "earphones", "earbuds", "earbud", "wireless", "bluetooth", "over", "ear",
-  "speaker", "watch", "smartwatch", "phone", "smartphone", "mobile", "laptop", "tablet",
-  "charger", "powerbank", "power", "bank", "cable",
-  "bag", "bags", "backpack", "backpacks", "wallet", "wallets", "clutch", "clutches",
-  "purse", "purses", "handbag", "handbags", "sling", "slingbag", "tote", "satchel",
-  "potli", "wristlet", "pouch", "pouches", "messenger", "duffel", "duffle", "luggage",
-  "suitcase", "trolley", "briefcase", "shoulderbag", "cardholder", "organizer",
-  "belt", "belts", "sunglasses", "eyewear", "goggles", "cap", "caps", "hat", "hats",
-  "scarf", "stole", "shawl", "dupatta", "gloves", "socks", "umbrella",
-  "earring", "earrings", "necklace", "necklaces", "bracelet", "bracelets", "bangle", "bangles",
-  "pendant", "anklet", "mangalsutra", "choker", "brooch", "jewellery", "jewelry",
-  "serum", "cream", "lotion", "sunscreen", "cleanser", "shampoo", "perfume", "lipstick",
-  "toy", "toys", "doll", "dolls", "play", "game", "games", "item", "product", "animal", "animals",
-  "box", "case", "cover", "holder", "stand", "bottle", "flask", "mug", "cup", "tumbler", "container", "jar"
-]);
-const SERVER_DISTINCT_LINE_WORDS = /* @__PURE__ */ new Set([
-  "pro", "plus", "ultra", "max", "mini", "lite", "se", "fe", "xl", "xxl", "neo", "edge", "prime",
-  "sb", "alleyoop", "dunk", "blazer", "pegasus", "court", "revolution", "downshifter", "vomero",
-  "metcon", "jordan", "cortez", "waffle", "killshot", "huarache", "vapor", "zoom", "nitro",
-  "terminator", "quest", "structure", "winflo", "invincible", "infinity", "promina", "gamma",
-  "ebernon", "royale", "vision", "legacy", "defy", "renew", "initiator", "monarch", "tanjun",
-  "presto", "airmax", "vapormax", "superstar", "stan", "samba", "gazelle", "ultraboost", "nmd",
-  "suede", "rsx", "palermo", "speedcat", "caven", "smash", "carina", "classic", "club",
-  "quilted", "potli", "velvet", "sequin", "sequined", "glitter", "pearl", "leaf", "scarf", "handle",
-  "wooden", "wood", "mdf", "plastic", "metal", "sorter", "stacking", "puzzle", "reversible",
-  "blocks", "block", "wheels", "wheel", "push", "pull", "rattle", "musical", "remote",
-  "teether", "ruler", "montessori", "tower", "car", "truck", "train", "plane", "teddy", "bear",
-  "octopus", "unicorn", "elephant", "bunny", "rabbit", "dinosaur", "dino", "dog", "puppy",
-  "cat", "kitty", "panda", "penguin", "shark", "whale", "monkey", "lion", "tiger", "duck",
-  "frog", "giraffe", "dolphin", "turtle", "horse", "fox", "owl", "avocado", "peas", "pod",
-  "alligator", "pillow", "blanket", "ring", "rings", "abacus", "board"
-]);
-const SERVER_PLURAL_NORM = {
-  toys: "toy", dolls: "doll", shoes: "shoe", sneakers: "sneaker", sandals: "sandal",
-  slippers: "slipper", boots: "boot", heels: "heel", flats: "flat", loafers: "loafer",
-  shirts: "shirt", tshirts: "tshirt", kurtas: "kurta", kurtis: "kurti", dresses: "dress",
-  sarees: "saree", jackets: "jacket", hoodies: "hoodie", trousers: "trouser",
-  headphones: "headphone", earphones: "earphone", earbuds: "earbud", speakers: "speaker",
-  watches: "watch", phones: "phone", laptops: "laptop", bags: "bag", backpacks: "backpack",
-  clutches: "clutch", purses: "purse", handbags: "handbag", wallets: "wallet", pouches: "pouch",
-  earrings: "earring", necklaces: "necklace", bracelets: "bracelet", bangles: "bangle",
-  belts: "belt", caps: "cap", hats: "hat", serums: "serum", creams: "cream",
-  animals: "animal", levis: "levi", mens: "men", womens: "women"
-};
-const SERVER_COLOR_ALIAS_MAP = {
-  black: "black", jetblack: "black", onyx: "black", charcoal: "black", obsidian: "black",
-  white: "white", ivory: "white", offwhite: "white", cream: "white",
-  gold: "gold", golden: "gold", champagne: "gold", rosegold: "gold", bronze: "gold", copper: "gold",
-  silver: "silver", chrome: "silver", platinum: "silver",
-  brown: "brown", tan: "brown", camel: "brown", coffee: "brown", chocolate: "brown", khaki: "brown", beige: "brown", taupe: "brown",
-  red: "red", maroon: "red", burgundy: "red", wine: "red", crimson: "red", cherry: "red",
-  pink: "pink", rose: "pink", blush: "pink", magenta: "pink", fuchsia: "pink", peach: "pink", coral: "pink",
-  blue: "blue", navy: "blue", indigo: "blue", cobalt: "blue", turquoise: "blue", teal: "blue", cyan: "blue",
-  green: "green", olive: "green", emerald: "green", mint: "green", sage: "green", lime: "green",
-  yellow: "yellow", mustard: "yellow", lemon: "yellow",
-  orange: "orange", rust: "orange", terracotta: "orange",
-  purple: "purple", violet: "purple", lavender: "purple", lilac: "purple", plum: "purple",
-  grey: "grey", gray: "grey", slate: "grey", ash: "grey"
-};
-const VISUAL_FASHION_CATEGORY_RE = /\b(clutch|clutches|purse|purses|handbag|handbags|bag|bags|sling|tote|potli|wallet|pouch|dress|saree|kurta|kurti|lehenga|shirt|tshirt|top|jacket|jeans|shoe|sneaker|heel|sandal|loafer|earring|necklace|bracelet|bangle|jewellery|jewelry|scarf|dupatta|lipstick|mascara|eyeliner|kajal|nail|polish)\b/i;
-
-function extractServerColorGroups(text) {
-  const norm = normalizeBrandAndAccents(text)
-    .replace(/\brose\s+gold\b/g, "rosegold")
-    .replace(/\boff[\s-]+white\b/g, "offwhite")
-    .replace(/\bjet[\s-]+black\b/g, "jetblack")
-    .replace(/[^a-z0-9\s]/g, " ");
-  const words = norm.split(/\s+/).filter(Boolean);
-  const groups = new Set();
-  for (const w of words) {
-    if (SERVER_COLOR_ALIAS_MAP[w]) groups.add(SERVER_COLOR_ALIAS_MAP[w]);
-  }
-  return groups;
-}
-
-function hasConflictingServerColor(targetQuery, candidateTitle) {
-  return hasCanonicalConflictingColor(targetQuery, candidateTitle);
-}
-
-function decodeBasicHtmlEntities(text) {
-  return String(text || "")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCharCode(code) : " ";
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = parseInt(dec, 10);
-      return Number.isFinite(code) ? String.fromCharCode(code) : " ";
-    })
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/gi, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .trim();
-}
-function normalizeBrandAndAccents(text) {
-  return decodeBasicHtmlEntities(text)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/['’]s\b/g, "")
-    .replace(/\b([a-z])['’]([a-z]{2,})\b/g, "$1$2");
-}
-function extractMatchTokens(text) {
-  const raw = normalizeBrandAndAccents(text)
-    .replace(/(\d+(?:\.\d+)?)\s+(gb|tb|mb|ml|gm|g|kg|oz|cm|mm|hz|w|mah|inch)\b/gi, "$1$2")
-    .replace(/(\d+)\.(\d+)(ml|gm|g|kg|oz|cm|mm|inch)\b/gi, "$1$2$3")
-    .replace(/[()|]+/g, " ")
-    .replace(/[^a-z0-9]+/g, " ")
-    .split(/\s+/)
-    .map((tok) => SERVER_PLURAL_NORM[tok] || tok)
-    .filter((tok) => tok.length >= 2 && !MATCH_STOPWORDS.has(tok));
-  return Array.from(new Set(raw));
-}
-function hasSpecificServerModelToken(text, brandHint = "") {
-  return hasCanonicalSpecificModelToken(text, brandHint);
-}
-function isOptionalVolumeOrWeightToken(tok) {
-  return /^\d+(?:ml|gm|g|oz|cm|mm|inch)$/i.test(tok);
-}
-function scoreProductTitleMatch(targetQuery, candidateTitle) {
-  return scoreCanonicalProductMatch(targetQuery, candidateTitle);
-}
-function enrichServerFlipkartTitleWithSlugBrand(title, urlPath) {
-  if (!title || !urlPath) return title || "";
-  const slugMatch = String(urlPath).match(/^(?:https?:\/\/[^/]+)?\/([^/?#]+)\/p\/itm/i);
-  if (!slugMatch) return title;
-  const slugWords = slugMatch[1].toLowerCase().split("-").filter((w) => w.length >= 2);
-  const titleWords = normalizeBrandAndAccents(title).replace(/[^a-z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean);
-  if (!slugWords.length || !titleWords.length) return title;
-  const idx = slugWords.indexOf(titleWords[0]);
-  if (idx > 0 && idx <= 3) {
-    const leadingBrandWords = slugWords.slice(0, idx).filter((w) => !titleWords.includes(w));
-    if (leadingBrandWords.length > 0) {
-      return `${leadingBrandWords.join(" ").toUpperCase()} ${title}`;
-    }
-  }
-  return title;
-}
-function buildServerBrandCategoryFallback(targetTitle, brandHint) {
-  const tokens = extractMatchTokens(targetTitle);
-  if (tokens.length === 0) return "";
-  const specific = tokens.slice(1).filter((tok) => !SERVER_GENERIC_CATEGORY_WORDS.has(tok) && !isOptionalVolumeOrWeightToken(tok) && (tok.length >= 3 || /\d/.test(tok)));
-  let brandWords = [];
-  if (brandHint && typeof brandHint === "string" && brandHint.trim().length >= 2) {
-    brandWords = normalizeBrandAndAccents(brandHint).replace(/[^a-z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 3);
-  } else {
-    brandWords = [tokens[0]];
-    if (tokens.length >= 3 && specific.length >= 2 && tokens[1] === specific[0]) {
-      brandWords.push(tokens[1]);
-    }
-  }
-  const brandPhrase = brandWords.join(" ");
-  const lower = String(targetTitle || "").toLowerCase();
-  let catPhrase = "";
-  if (/soft\s+toy|plush|stuffed/i.test(lower)) catPhrase = "soft toy";
-  else if (/running\s+shoe/i.test(lower)) catPhrase = "running shoes";
-  else if (/sneaker/i.test(lower)) catPhrase = "sneakers";
-  else if (/power\s*bank/i.test(lower)) catPhrase = "power bank";
-  else {
-    const specSet = new Set(specific);
-    const catTok = tokens.slice(brandWords.length).find((t) => !specSet.has(t));
-    if (catTok) catPhrase = catTok;
-  }
-  return catPhrase ? `${brandPhrase} ${catPhrase}`.trim() : brandPhrase;
-}
-function normalizeCandidateImageUrl(rawUrl) {
-  const s = decodeBasicHtmlEntities(String(rawUrl || "")).trim();
-  if (!s) return "";
-  if (s.startsWith("//")) return `https:${s}`;
-  if (/^https?:\/\//i.test(s)) return s;
-  return "";
-}
-
-async function fetchLiveFlipkartMatches(searchQuery, targetTitleForScore = searchQuery, brandFacet = "", options = {}) {
-  try {
-    const visualOnlyMode = Boolean(options?.visualOnlyMode);
-    const maxReturn = visualOnlyMode ? 6 : 3;
-    let url = `https://www.flipkart.com/search?q=${encodeURIComponent(searchQuery)}`;
-    if (brandFacet && brandFacet.trim().length >= 2) {
-      url += `&p%5B%5D=${encodeURIComponent(`facets.brand[]=${brandFacet.trim()}`)}`;
-    }
-    const res = await fetch(
-      url,
-      {
-        signal: AbortSignal.timeout(5500),
-        headers: LIVE_STORE_HEADERS
-      }
-    );
-    if (!res.ok) return [];
-    const html = await res.text();
-    const cards = html.split('data-id="').slice(1, 46);
-    const targetTokens = extractMatchTokens(targetTitleForScore);
-    const targetBrand = targetTokens[0] || "";
-    const results = [];
-    for (const card of cards) {
-      const chunk = card.slice(0, 7200);
-      const linkM = chunk.match(/href="(\/[^"?]+\/p\/itm[a-zA-Z0-9]+[^"]*)"/);
-      const titleM = chunk.match(/title="([^"]{8,220})"/) || chunk.match(/alt="([^"]{8,220})"/);
-      const priceM = chunk.match(/(?:₹|&#8377;)([0-9]{1,3}(?:,[0-9]{2,3})+|\d{2,7})/);
-      if (!linkM || !titleM || !priceM) continue;
-      const imgM =
-        chunk.match(/<img[^>]+src="(https:\/\/rukminim[0-9]\.flixcart\.com\/image\/[^"]+)"/i) ||
-        chunk.match(/src="(https:\/\/[^"]+\.(?:jpeg|jpg|webp|png)[^"]*)"/i);
-      const imageUrl = normalizeCandidateImageUrl(imgM ? imgM[1] : "");
-      const cleanPath = decodeBasicHtmlEntities(linkM[1]).split("&")[0];
-      const productTitle = enrichServerFlipkartTitleWithSlugBrand(decodeBasicHtmlEntities(titleM[1]), cleanPath);
-      const priceINR = Number(priceM[1].replace(/,/g, ""));
-      if (!Number.isFinite(priceINR) || priceINR < 50) continue;
-
-      if (visualOnlyMode) {
-        // Generic-title visual search: require same brand + thumbnail image so CLIP + color histogram decides strictly
-        if (!imageUrl) continue;
-        const candNorm = normalizeBrandAndAccents(productTitle);
-        if (targetBrand && !candNorm.includes(targetBrand)) continue;
-        results.push({
-          storeName: "Flipkart",
-          productTitle,
-          priceINR,
-          url: `https://www.flipkart.com${cleanPath}`,
-          imageUrl,
-          visualMatchNote: "Verified visually via CLIP + color similarity on Flipkart",
-          matchConfidence: "exact",
-          score: 0.75
-        });
-        continue;
-      }
-
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      results.push({
-        storeName: "Flipkart",
-        productTitle,
-        priceINR,
-        url: `https://www.flipkart.com${cleanPath}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Flipkart",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, maxReturn);
-  } catch {
-    return [];
-  }
-}
-async function fetchLiveTataCliqMatches(searchQuery, targetTitleForScore = searchQuery) {
-  try {
-    const url = `https://searchbff.tatacliq.com/products/mpl/search?searchText=${encodeURIComponent(
-      `${searchQuery}:relevance:inStockFlag:true`
-    )}&isKeywordRedirect=false&isKeywordRedirectEnabled=true&channel=WEB&isMDE=true&isTextSearch=true&isFilter=false&qc=false&page=0&pageSize=12&typeID=all`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(5e3),
-      headers: LIVE_STORE_HEADERS
-    });
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => null);
-    const items = Array.isArray(json?.searchresult) ? json.searchresult : [];
-    const results = [];
-    for (const item of items) {
-      const productTitle = String(item?.productname || "").trim();
-      const priceINR = Math.round(Number(item?.price?.sellingPrice?.doubleValue || 0));
-      const webPath = String(item?.webURL || "").trim();
-      if (!productTitle || priceINR < 50 || !webPath) continue;
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      const imageUrl = normalizeCandidateImageUrl(item?.imageURL || item?.galleryImagesList?.[0] || "");
-      results.push({
-        storeName: "Tata CLiQ",
-        productTitle,
-        priceINR,
-        url: webPath.startsWith("http") ? webPath : `https://www.tatacliq.com${webPath}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Tata CLiQ",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, 1);
-  } catch {
-    return [];
-  }
-}
-async function fetchLiveAjioMatches(searchQuery, targetTitleForScore = searchQuery) {
-  try {
-    const url = `https://www.ajio.com/api/search?fields=SITE&currentPage=0&pageSize=12&format=json&query=${encodeURIComponent(
-      `${searchQuery}:relevance`
-    )}&text=${encodeURIComponent(searchQuery)}&platform=Desktop`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(5e3),
-      headers: {
-        ...LIVE_STORE_HEADERS,
-        Accept: "application/json",
-        Referer: "https://www.ajio.com/"
-      }
-    });
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => null);
-    const items = Array.isArray(json?.products) ? json.products : [];
-    const results = [];
-    for (const item of items) {
-      const brandName = String(item?.fnlColorVariantData?.brandName || "").trim();
-      const rawName = String(item?.name || "").trim();
-      const productTitle = brandName && !rawName.toLowerCase().includes(brandName.toLowerCase().split(" ")[0])
-        ? `${brandName} ${rawName}`
-        : rawName;
-      const priceINR = Math.round(Number(item?.price?.value || 0));
-      const relUrl = String(item?.url || "").trim();
-      if (!productTitle || priceINR < 50 || !relUrl) continue;
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      const imageUrl = normalizeCandidateImageUrl(
-        item?.images?.[0]?.url || item?.fnlColorVariantData?.outfitPictureURL || ""
-      );
-      results.push({
-        storeName: "Ajio",
-        productTitle,
-        priceINR,
-        url: relUrl.startsWith("http") ? relUrl : `https://www.ajio.com${relUrl}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Ajio",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, 1);
-  } catch {
-    return [];
-  }
-}
-async function fetchLiveTiraMatches(searchQuery, targetTitleForScore = searchQuery) {
-  try {
-    const url = `https://www.tirabeauty.com/ext/search/application/api/v1.0/products?q=${encodeURIComponent(searchQuery)}&page_size=10`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(5e3),
-      headers: {
-        ...LIVE_STORE_HEADERS,
-        Accept: "application/json",
-        Referer: "https://www.tirabeauty.com/"
-      }
-    });
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => null);
-    const items = Array.isArray(json?.items) ? json.items : [];
-    const results = [];
-    for (const item of items) {
-      const brandName = String(item?.brand?.name || "").trim();
-      const rawName = String(item?.name || "").trim();
-      const productTitle = brandName && !rawName.toLowerCase().includes(brandName.toLowerCase().split(" ")[0])
-        ? `${brandName} ${rawName}`
-        : rawName;
-      const priceINR = Math.round(Number(item?.price?.effective?.min || item?.price?.effective?.max || 0));
-      const slug = String(item?.slug || "").trim();
-      if (!productTitle || priceINR < 50 || !slug) continue;
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      const imageUrl = normalizeCandidateImageUrl(item?.medias?.[0]?.url || "");
-      results.push({
-        storeName: "Tira Beauty",
-        productTitle,
-        priceINR,
-        url: `https://www.tirabeauty.com/product/${slug}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Tira Beauty",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, 1);
-  } catch {
-    return [];
-  }
-}
-async function fetchLiveCromaMatches(searchQuery, targetTitleForScore = searchQuery) {
-  try {
-    const url = `https://api.croma.com/searchservices/v1/search?currentPage=0&query=${encodeURIComponent(
-      `${searchQuery}:relevance`
-    )}&fields=FULL&channel=WEB&channelCode=400049`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(5e3),
-      headers: {
-        ...LIVE_STORE_HEADERS,
-        Accept: "application/json",
-        Origin: "https://www.croma.com",
-        Referer: "https://www.croma.com/"
-      }
-    });
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => null);
-    const items = Array.isArray(json?.products) ? json.products : [];
-    const results = [];
-    for (const item of items) {
-      const productTitle = String(item?.name || "").trim();
-      const priceINR = Math.round(Number(item?.price?.value || 0));
-      const relUrl = String(item?.url || "").trim();
-      if (!productTitle || priceINR < 50 || !relUrl) continue;
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      const imageUrl = normalizeCandidateImageUrl(item?.plpImage || "");
-      results.push({
-        storeName: "Croma",
-        productTitle,
-        priceINR,
-        url: relUrl.startsWith("http") ? relUrl : `https://www.croma.com${relUrl}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Croma",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, 1);
-  } catch {
-    return [];
-  }
-}
-async function fetchLiveRelianceDigitalMatches(searchQuery, targetTitleForScore = searchQuery) {
-  try {
-    const url = `https://www.reliancedigital.in/ext/raven-api/catalog/v1.0/products?q=${encodeURIComponent(searchQuery)}&page_size=10`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(5e3),
-      headers: {
-        ...LIVE_STORE_HEADERS,
-        Accept: "application/json",
-        Referer: "https://www.reliancedigital.in/"
-      }
-    });
-    if (!res.ok) return [];
-    const json = await res.json().catch(() => null);
-    const items = Array.isArray(json?.items) ? json.items : [];
-    const results = [];
-    for (const item of items) {
-      const brandName = String(item?.brand?.name || "").trim();
-      const rawName = String(item?.name || "").trim();
-      const productTitle = brandName && !rawName.toLowerCase().includes(brandName.toLowerCase().split(" ")[0])
-        ? `${brandName} ${rawName}`
-        : rawName;
-      const priceINR = Math.round(Number(item?.price?.effective?.min || item?.price?.effective?.max || 0));
-      const slug = String(item?.slug || "").trim();
-      if (!productTitle || priceINR < 50 || !slug) continue;
-      const score = scoreProductTitleMatch(targetTitleForScore, productTitle);
-      if (score < 0.62) continue;
-      const imageUrl = normalizeCandidateImageUrl(item?.medias?.[0]?.url || "");
-      results.push({
-        storeName: "Reliance Digital",
-        productTitle,
-        priceINR,
-        url: `https://www.reliancedigital.in/product/${slug}`,
-        imageUrl,
-        visualMatchNote: "Live selling price fetched directly from Reliance Digital",
-        matchConfidence: score >= 0.7 ? "exact" : "very_similar",
-        score
-      });
-    }
-    results.sort((a, b) => b.score - a.score || Number(a.priceINR) - Number(b.priceINR));
-    return results.slice(0, 1);
-  } catch {
-    return [];
-  }
-}
-function inferBrandAndRest(query, brandHint = "") {
-  const tokens = extractMatchTokens(query);
-  let brandWords = [];
-  if (brandHint && typeof brandHint === "string" && brandHint.trim().length >= 2) {
-    brandWords = normalizeBrandAndAccents(brandHint).replace(/[^a-z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 3);
-  } else if (tokens.length > 0) {
-    brandWords = [tokens[0]];
-  }
-  const brandSet = new Set(brandWords);
-  const restTokens = tokens.filter((t) => !brandSet.has(t));
-  return {
-    brandPhrase: brandWords.join(" ").trim(),
-    restQuery: restTokens.slice(0, 5).join(" ").trim()
-  };
-}
+// Legacy single-store regex scrapers removed — unified parallel retailer adapters
+// live in src/services/retailerAdapters.js with centralized networkGuard & priceVerifier checks.
 async function filterMatchesByVisualSimilarity(matches, visualOpts = {}, mode = "guard") {
   const list = Array.isArray(matches) ? matches : [];
   if (list.length === 0) return [];
@@ -841,7 +335,7 @@ async function fetchDirectIndianStoreMatches(query, brandHint = "", visualOpts =
   const trimmed = String(query || "").trim();
   const hasSourceImage = Boolean(visualOpts?.sourceImageBase64 || visualOpts?.sourceImageUrl);
   const identity = extractCanonicalProductIdentity(trimmed, brandHint);
-  const hasSpecific = trimmed.length >= 3 && hasSpecificServerModelToken(trimmed, brandHint);
+  const hasSpecific = trimmed.length >= 3 && hasCanonicalSpecificModelToken(trimmed, brandHint);
 
   // Generic-titled fashion/bag/accessory products (e.g. "INOVERA Women Evening Clutch" with no SKU):
   // NEVER trust text-only matches! Only accept same-brand candidates verified via strict CLIP + RGB color similarity.
@@ -937,119 +431,51 @@ function sanitizeHttpUrl(raw) {
     return "";
   }
 }
-function isPrivateOrReservedIp(ip) {
-  const version = net.isIP(ip);
-  if (version === 4) {
-    const parts = ip.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-  if (version === 6) {
-    const lower = ip.toLowerCase();
-    if (lower === "::1" || lower === "::" || lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("::ffff:127.") || lower.startsWith("::ffff:10.") || lower.startsWith("::ffff:192.168.") || lower.startsWith("::ffff:169.254.")) {
-      return true;
-    }
-    return false;
-  }
-  return true;
-}
-async function validateExternalImageUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    throw new Error("Please enter a valid HTTPS image URL.");
-  }
-  if (parsed.protocol !== "https:") {
-    throw new Error("Only HTTPS product image URLs are supported.");
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error("Image URLs with embedded credentials are not allowed.");
-  }
-  if (parsed.port && parsed.port !== "443") {
-    throw new Error("Only standard HTTPS image URLs are allowed.");
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host === "metadata.google.internal" || net.isIP(host) !== 0) {
-    throw new Error("That image host is not permitted.");
-  }
-  const resolved = await dns.lookup(host, { all: true }).catch(() => []);
-  if (!resolved.length) {
-    throw new Error("Could not resolve that image host.");
-  }
-  for (const record of resolved) {
-    if (isPrivateOrReservedIp(record.address)) {
-      throw new Error("That image host resolves to a restricted network address.");
-    }
-  }
-  return parsed;
-}
 async function fetchSafeRemoteImage(rawUrl) {
-  let currentUrl = await validateExternalImageUrl(rawUrl);
-  for (let hop = 0; hop < 3; hop += 1) {
-    const res = await fetch(currentUrl.toString(), {
-      method: "GET",
-      redirect: "manual",
-      signal: AbortSignal.timeout(6500),
-      headers: {
-        Accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",
-        Referer: `${currentUrl.origin}/`,
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-      }
-    });
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location");
-      if (!location) {
-        throw new Error("Remote image redirect had no target.");
-      }
-      const nextUrl = new URL(location, currentUrl).toString();
-      currentUrl = await validateExternalImageUrl(nextUrl);
-      continue;
+  const res = await safeExternalFetch(rawUrl, {
+    method: "GET",
+    timeoutMs: 6500,
+    maxRedirects: 3,
+    headers: {
+      Accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
-    if (!res.ok) {
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Could not download image from that store (HTTP ${res.status}). Try uploading a screenshot or saving the product photo directly.`
+    );
+  }
+  const rawContentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const contentLength = Number(res.headers.get("content-length") || 0);
+  if (contentLength > MAX_IMAGE_BYTES) {
+    throw new Error("Product image is larger than 5 MB. Please upload a smaller image.");
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  if (arrayBuffer.byteLength === 0) {
+    throw new Error("Downloaded image was empty.");
+  }
+  if (arrayBuffer.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error("Product image is larger than 5 MB. Please upload a smaller image.");
+  }
+  let mimeType = rawContentType;
+  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+    const bytes = new Uint8Array(arrayBuffer.slice(0, 12));
+    if (bytes[0] === 255 && bytes[1] === 216) mimeType = "image/jpeg";
+    else if (bytes[0] === 137 && bytes[1] === 80) mimeType = "image/png";
+    else if (bytes[0] === 82 && bytes[1] === 73 && bytes[8] === 87 && bytes[9] === 69)
+      mimeType = "image/webp";
+    else if (bytes[0] === 71 && bytes[1] === 73) mimeType = "image/gif";
+    else {
       throw new Error(
-        `Could not download image from that store (HTTP ${res.status}). Try uploading a screenshot or saving the product photo directly.`
+        "That URL did not return a supported PNG/JPG/WebP image. Try saving or screenshotting the product photo and uploading it."
       );
     }
-    const rawContentType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    const contentLength = Number(res.headers.get("content-length") || 0);
-    if (contentLength > MAX_IMAGE_BYTES) {
-      throw new Error("Product image is larger than 5 MB. Please upload a smaller image.");
-    }
-    const arrayBuffer = await res.arrayBuffer();
-    if (arrayBuffer.byteLength === 0) {
-      throw new Error("Downloaded image was empty.");
-    }
-    if (arrayBuffer.byteLength > MAX_IMAGE_BYTES) {
-      throw new Error("Product image is larger than 5 MB. Please upload a smaller image.");
-    }
-    let mimeType = rawContentType;
-    if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-      const bytes = new Uint8Array(arrayBuffer.slice(0, 12));
-      if (bytes[0] === 255 && bytes[1] === 216) mimeType = "image/jpeg";
-      else if (bytes[0] === 137 && bytes[1] === 80) mimeType = "image/png";
-      else if (bytes[0] === 82 && bytes[1] === 73 && bytes[8] === 87 && bytes[9] === 69)
-        mimeType = "image/webp";
-      else if (bytes[0] === 71 && bytes[1] === 73) mimeType = "image/gif";
-      else {
-        throw new Error(
-          "That URL did not return a supported PNG/JPG/WebP image. Try saving or screenshotting the product photo and uploading it."
-        );
-      }
-    }
-    return {
-      base64: Buffer.from(arrayBuffer).toString("base64"),
-      mimeType
-    };
   }
-  throw new Error("Too many redirects while loading that product image.");
+  return {
+    base64: Buffer.from(arrayBuffer).toString("base64"),
+    mimeType
+  };
 }
 function buildStoreFallbackSearchUrl(storeName, query) {
   const lower = storeName.toLowerCase();
@@ -1099,65 +525,98 @@ function extractJsonObject(rawText) {
 function normalizeStoreKey(name) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
-function isDirectProductPageUrl(rawUrl) {
+function isDirectProductPageUrl(rawUrl, storeId = "") {
+  if (isValidRetailerProductUrl(rawUrl, storeId)) return true;
+  if (storeId) return false;
   const safe = sanitizeHttpUrl(rawUrl);
   if (!safe) return false;
   try {
     const parsed = new URL(safe);
-    const host = parsed.hostname.toLowerCase();
     const pathname = parsed.pathname.toLowerCase();
     const full = `${pathname}${parsed.search}`.toLowerCase();
     if (/^\/s(\/|$)|\/(search|searchb|catalogsearch|collections|category|categories|brand|brands|c)(\/|$|\?)|[?&](q|k|text|searchtext|query)=/i.test(full)) {
       return false;
-    }
-    if (host.includes("amazon.")) {
-      return /\/(dp|gp\/product)\/[a-z0-9]{10}/i.test(pathname);
-    }
-    if (host.includes("flipkart.")) {
-      return /\/p\/itm[a-z0-9]+/i.test(pathname);
-    }
-    if (host.includes("myntra.")) {
-      return /\/[0-9]{5,}\/buy(\/|$)/i.test(pathname);
-    }
-    if (host.includes("ajio.")) {
-      return /\/p\/[a-z0-9_-]{4,}/i.test(pathname);
-    }
-    if (host.includes("tatacliq.")) {
-      return /\/p-mp[0-9]+/i.test(pathname);
-    }
-    if (host.includes("nykaa")) {
-      return /\/p\/[0-9]{4,}/i.test(pathname);
-    }
-    if (host.includes("croma.")) {
-      return /\/p\/[0-9]{4,}/i.test(pathname);
-    }
-    if (host.includes("reliancedigital.")) {
-      return /\/(product|p)\/[a-z0-9_-]{4,}/i.test(pathname);
-    }
-    if (host.includes("vijaysales.") || host.includes("jiomart.")) {
-      return /\/p\/[a-z0-9_-]{3,}/i.test(pathname);
     }
     return /\/(dp|p|pn|prn|pd|product|products|item|buy)\/[^/]+/i.test(pathname);
   } catch {
     return false;
   }
 }
-const compareProductCache = /* @__PURE__ */ new Map();
+
+function buildCorsOriginAllowlist() {
+  const allowed = new Set([
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://localhost:3000",
+    "https://127.0.0.1:3000",
+  ]);
+  const appUrl = String(process.env.APP_URL || "").trim();
+  if (appUrl) {
+    try {
+      allowed.add(new URL(appUrl).origin);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const extra = String(process.env.CORS_ALLOWED_ORIGINS || "");
+  for (const raw of extra.split(",")) {
+    const item = raw.trim();
+    if (!item) continue;
+    try {
+      allowed.add(new URL(item).origin);
+    } catch {
+      // ignore malformed entry
+    }
+  }
+  return allowed;
+}
+
+const CORS_ALLOWLIST = buildCorsOriginAllowlist();
+
+function isAllowedCorsOrigin(originHeader, req) {
+  if (!originHeader || typeof originHeader !== "string") return false;
+  const trimmed = originHeader.trim();
+  if (CORS_ALLOWLIST.has(trimmed)) return true;
+  // Valid unpacked/published Chrome extension origin (32 base-16 chars a-p)
+  if (/^chrome-extension:\/\/[a-p]{32}$/.test(trimmed)) return true;
+  // Same-origin match against reverse proxy Host / X-Forwarded-Host
+  try {
+    const parsed = new URL(trimmed);
+    const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    if (forwardedHost && parsed.host.toLowerCase() === forwardedHost) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "8mb" }));
   app.use("/api", (req, res, next) => {
     const reqOrigin = req.headers.origin;
+    res.setHeader("Vary", "Origin");
     if (reqOrigin) {
-      res.setHeader("Access-Control-Allow-Origin", reqOrigin);
-      res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Credentials", "true");
-    } else {
-      res.setHeader("Access-Control-Allow-Origin", "*");
-    }
-    res.setHeader("Access-Control-Allow-Methods", "POST, GET, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-    if (req.method === "OPTIONS") {
+      if (isAllowedCorsOrigin(reqOrigin, req)) {
+        res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Allow-Methods", "POST, GET, PATCH, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        if (req.method === "OPTIONS") {
+          res.status(204).end();
+          return;
+        }
+      } else if (req.method === "OPTIONS") {
+        res.status(403).json({ error: "Origin not allowed by CORS policy." });
+        return;
+      }
+    } else if (req.method === "OPTIONS") {
       res.status(204).end();
       return;
     }
@@ -1317,7 +776,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
           });
         }
         userParts.push({ text: prompt });
-        const isGenericTitleWithImage = Boolean(imageBase64 && mimeType && !hasSpecificServerModelToken(cleanTitle, brandHint));
+        const isGenericTitleWithImage = Boolean(imageBase64 && mimeType && !hasCanonicalSpecificModelToken(cleanTitle, brandHint));
         let parsed = null;
         const sourcesMap = /* @__PURE__ */ new Map();
         let rawMatches = [];
@@ -1485,7 +944,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
           }
           const candTitle = String(item?.productTitle || identifiedProduct.name).trim();
           const wasClipVerified = typeof item?.clipSimilarity === "number" && item.clipSimilarity >= 0.87;
-          if (!wasClipVerified && hasConflictingServerColor(targetColorRef, candTitle)) {
+          if (!wasClipVerified && hasCanonicalConflictingColor(targetColorRef, candTitle)) {
             continue;
           }
           let relation = "same";
@@ -1509,7 +968,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
             productTitle: candTitle,
             priceINR,
             url: safeUrl,
-            imageUrl: normalizeCandidateImageUrl(item?.imageUrl || ""),
+            imageUrl: sanitizeHttpUrl(item?.imageUrl || ""),
             clipSimilarity: typeof item?.clipSimilarity === "number" ? item.clipSimilarity : undefined,
             colorSimilarity: typeof item?.colorSimilarity === "number" ? item.colorSimilarity : undefined,
             visualMatchNote: String(item?.visualMatchNote || "Verified match from web search").trim(),
@@ -1680,9 +1139,10 @@ Respond with ONLY a valid JSON object (no markdown fences):
       });
     }
   });
-  // ---- Canonical Cross-Retailer Offer Registry (Memory + Redis + PostgreSQL) ----
+  // ---- Zero-Trust Canonical Cross-Retailer Offer Registry (Memory + Redis + PostgreSQL) ----
   const CANONICAL_FRESHNESS_MS = 20 * 60 * 1000;
   const canonicalOfferRegistry = new Map();
+  const canonicalScanMeta = new Map();
 
   function getMemoryCanonicalOffers(canonicalId) {
     const entry = canonicalOfferRegistry.get(canonicalId);
@@ -1691,7 +1151,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
     const fresh = [];
     for (const [storeId, offer] of entry.entries()) {
       const ts = new Date(offer.checkedAt || 0).getTime();
-      if (now - ts <= CANONICAL_FRESHNESS_MS) {
+      if (now - ts <= CANONICAL_FRESHNESS_MS && offer.priceVerified === true && isValidRetailerProductUrl(offer.url, storeId)) {
         fresh.push(offer);
       } else {
         entry.delete(storeId);
@@ -1713,7 +1173,15 @@ Respond with ONLY a valid JSON object (no markdown fences):
     const storeMap = canonicalOfferRegistry.get(canonicalId);
     for (const offer of offers) {
       const storeId = normalizeStoreId(offer.storeId || offer.storeName);
-      if (!storeId || !Number.isFinite(offer.price) || offer.price < 50 || !offer.url) continue;
+      if (
+        !storeId ||
+        offer.priceVerified !== true ||
+        !Number.isFinite(offer.price) ||
+        offer.price < 50 ||
+        !isValidRetailerProductUrl(offer.url, storeId)
+      ) {
+        continue;
+      }
       const existing = storeMap.get(storeId);
       const nextTs = new Date(offer.checkedAt || Date.now()).getTime();
       const prevTs = existing ? new Date(existing.checkedAt || 0).getTime() : 0;
@@ -1722,6 +1190,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
           ...offer,
           storeId,
           storeName: canonicalStoreNameFromId(storeId, offer.storeName),
+          priceVerified: true,
           checkedAt: new Date(nextTs).toISOString(),
         });
       }
@@ -1751,104 +1220,222 @@ Respond with ONLY a valid JSON object (no markdown fences):
     const normCurrentId = normalizeStoreId(currentSiteId || currentSite);
     const safeCurrentUrl = sanitizeHttpUrl(currentUrl);
     const safeImageUrl = sanitizeHttpUrl(imageUrl);
-    const effectiveRefPrice = currentPrice > 0 ? currentPrice : referencePrice;
-    const redisKey = `canonical:offers:${canonicalId}`;
+    const redisKey = `canonical:offers:v2:${canonicalId}`;
+    const targetRetailers = getTargetRetailersForCategory(identity.category);
 
-    // 1. Load previously verified fresh offers for this canonical product (unless forceRefresh)
+    // 1. Load previously backend-verified fresh offers (unless forceRefresh)
     let storedOffers = [];
+    let cachedCheckedStoreIds = new Set();
+    let cachedStatuses = [];
+    let cachedUnavailable = [];
     let dbProductId = null;
+    let cacheHit = false;
+
     if (!forceRefresh) {
       storedOffers.push(...getMemoryCanonicalOffers(canonicalId));
+      const memMeta = canonicalScanMeta.get(canonicalId);
+      if (memMeta && Date.now() - memMeta.ts <= 10 * 60 * 1000) {
+        for (const sid of memMeta.checkedStoreIds || []) cachedCheckedStoreIds.add(sid);
+        if (Array.isArray(memMeta.retailerStatuses)) cachedStatuses.push(...memMeta.retailerStatuses);
+        if (Array.isArray(memMeta.unavailableOffers)) cachedUnavailable.push(...memMeta.unavailableOffers);
+      }
+
       try {
         const redisCached = await cacheGet(redisKey);
         if (Array.isArray(redisCached?.offers)) {
-          storedOffers.push(...redisCached.offers);
+          for (const o of redisCached.offers) {
+            if (o?.priceVerified === true && isValidRetailerProductUrl(o.url, o.storeId)) {
+              storedOffers.push(o);
+            }
+          }
+        }
+        if (redisCached?.completedScan && Array.isArray(redisCached?.checkedStoreIds)) {
+          for (const sid of redisCached.checkedStoreIds) cachedCheckedStoreIds.add(sid);
+          if (Array.isArray(redisCached.retailerStatuses)) cachedStatuses.push(...redisCached.retailerStatuses);
+          if (Array.isArray(redisCached.unavailableOffers)) cachedUnavailable.push(...redisCached.unavailableOffers);
         }
       } catch {
-        // Redis is optional
+        // Cache is optional
       }
-      try {
-        const dbRes = await Promise.race([
-          getFreshCanonicalOffers(canonicalId, CANONICAL_FRESHNESS_MS),
-          sleep(1500).then(() => ({ productId: null, offers: [] })),
-        ]);
-        if (dbRes?.productId) dbProductId = dbRes.productId;
-        if (Array.isArray(dbRes?.offers)) storedOffers.push(...dbRes.offers);
-      } catch {
-        // PostgreSQL is optional / non-blocking
+
+      // Query PostgreSQL only if we don't already have a completed warm scan in memory/Redis
+      if (cachedCheckedStoreIds.size < targetRetailers.length) {
+        try {
+          const dbRes = await withTimeout(
+            getFreshCanonicalOffers(canonicalId, CANONICAL_FRESHNESS_MS),
+            3500,
+            { productId: null, offers: [] }
+          );
+          if (dbRes?.productId) dbProductId = dbRes.productId;
+          if (Array.isArray(dbRes?.offers)) {
+            for (const o of dbRes.offers) {
+              const sid = normalizeStoreId(o.storeId || o.storeName);
+              if (sid && isValidRetailerProductUrl(o.url, sid)) {
+                storedOffers.push({ ...o, storeId: sid, priceVerified: true });
+              }
+            }
+          }
+        } catch {
+          // PostgreSQL is optional / non-blocking
+        }
       }
     }
 
-    // 2. Validate any browser-discovered offers sent by the Chrome extension
-    const validatedBrowserOffers = [];
-    const validatedBrowserUnavailable = [];
-    const validatedBrowserStatuses = [];
+    // Re-validate stored offers against canonical title score to eliminate any legacy contamination
+    storedOffers = storedOffers.filter((o) => {
+      const sid = normalizeStoreId(o.storeId || o.storeName);
+      if (!sid || !isValidRetailerProductUrl(o.url, sid)) return false;
+      if (!o.matchedTitle) return true;
+      return scoreCanonicalProductMatch(title, o.matchedTitle, { brandHint: brand || identity.brand }) >= 0.55;
+    });
 
-    if (Array.isArray(browserStatuses)) {
-      for (const st of browserStatuses) {
-        const sid = normalizeStoreId(st?.storeId || st?.storeName);
-        if (!sid) continue;
-        validatedBrowserStatuses.push({
-          storeId: sid,
-          storeName: canonicalStoreNameFromId(sid, st?.storeName),
-          status: String(st?.status || "not_found").slice(0, 40),
-          reason: String(st?.reason || "").slice(0, 140),
-          checkedAt: st?.checkedAt || new Date().toISOString(),
+    // 2. Zero-Trust verification of client-supplied URL hints (NEVER trust client prices, similarity, or verified flags!)
+    const backendVerifiedClientHints = [];
+    const unverifiedOffers = [];
+    const unavailableOffers = [...cachedUnavailable];
+    const extraStatuses = [...cachedStatuses];
+
+    let verifiedCurrentPrice = 0;
+    let currentPriceVerified = false;
+    let verifiedCurrentTitle = title;
+
+    const hintVerificationTasks = [];
+
+    if (normCurrentId && (safeCurrentUrl || currentPrice > 0)) {
+      if (!safeCurrentUrl || !isValidRetailerProductUrl(safeCurrentUrl, normCurrentId)) {
+        unverifiedOffers.push({
+          storeId: normCurrentId,
+          storeName: canonicalStoreNameFromId(normCurrentId, currentSite),
+          matchedTitle: title,
+          price: currentPrice,
+          url: safeCurrentUrl,
+          reason: "Current page URL is not a valid direct product URL for this retailer",
         });
+      } else {
+        hintVerificationTasks.push(
+          withTimeout(
+            verifyRetailerOfferOnServer({
+              url: safeCurrentUrl,
+              storeId: normCurrentId,
+              expectedTitle: title,
+              brandHint: brand || identity.brand,
+              timeoutMs: 6000,
+            }),
+            6500,
+            { ok: false, status: "timeout", reason: "Backend verification timed out" }
+          ).then((ver) => {
+            if (ver?.ok && ver.priceVerified && ver.inStock && ver.price >= 50) {
+              verifiedCurrentPrice = ver.price;
+              currentPriceVerified = true;
+              verifiedCurrentTitle = ver.matchedTitle || title;
+              backendVerifiedClientHints.push({
+                storeId: normCurrentId,
+                storeName: canonicalStoreNameFromId(normCurrentId, currentSite),
+                matchedTitle: verifiedCurrentTitle,
+                price: verifiedCurrentPrice,
+                url: ver.url || safeCurrentUrl,
+                imageUrl: ver.imageUrl || safeImageUrl,
+                inStock: true,
+                priceVerified: true,
+                matchScore: ver.matchScore || 1,
+                checkedAt: ver.checkedAt || new Date().toISOString(),
+                source: "current_verified",
+              });
+            } else if (ver?.status === "out_of_stock") {
+              unavailableOffers.push({
+                storeId: normCurrentId,
+                storeName: canonicalStoreNameFromId(normCurrentId, currentSite),
+                matchedTitle: ver.matchedTitle || title,
+                url: safeCurrentUrl,
+                inStock: false,
+                reason: ver.reason || "Currently out of stock",
+              });
+            } else {
+              unverifiedOffers.push({
+                storeId: normCurrentId,
+                storeName: canonicalStoreNameFromId(normCurrentId, currentSite),
+                matchedTitle: title,
+                price: currentPrice,
+                url: safeCurrentUrl,
+                reason: ver?.reason || "Client-reported price could not be independently verified by the backend",
+              });
+            }
+          })
+        );
       }
     }
 
+    // Validate client browserDiscoveredOffers ONLY as URL hints — verify each on backend (max 4)
+    const seenHintStores = new Set(normCurrentId ? [normCurrentId] : []);
     if (Array.isArray(browserDiscoveredOffers)) {
+      let verifiedCount = 0;
       for (const raw of browserDiscoveredOffers) {
         const sid = normalizeStoreId(raw?.storeId || raw?.storeName);
-        const price = parseINRNumber(raw?.price ?? raw?.priceINR);
+        const reportedPrice = parseINRNumber(raw?.price ?? raw?.priceINR);
         const safeUrl = sanitizeHttpUrl(raw?.url);
-        const matchedTitle = String(raw?.matchedTitle || raw?.title || "").trim().slice(0, 240);
-        if (!sid || !safeUrl || !isDirectProductPageUrl(safeUrl)) continue;
-        if (raw?.inStock === false) {
-          validatedBrowserUnavailable.push({
+        const rawTitle = String(raw?.matchedTitle || raw?.title || "").trim().slice(0, 240);
+        if (!sid) continue;
+        if (!safeUrl || !isValidRetailerProductUrl(safeUrl, sid)) {
+          unverifiedOffers.push({
             storeId: sid,
             storeName: canonicalStoreNameFromId(sid, raw?.storeName),
-            matchedTitle,
+            matchedTitle: rawTitle,
+            price: reportedPrice,
             url: safeUrl,
-            inStock: false,
-            reason: "Out of stock",
+            reason: "Rejected client hint: invalid retailer domain or non-product URL",
           });
           continue;
         }
-        if (price < 50 || price > 2e6) {
-          validatedBrowserUnavailable.push({
-            storeId: sid,
-            storeName: canonicalStoreNameFromId(sid, raw?.storeName),
-            matchedTitle,
-            url: safeUrl,
-            inStock: true,
-            reason: "Price unavailable",
-          });
-          continue;
-        }
-        if (effectiveRefPrice > 300 && (price < effectiveRefPrice * 0.25 || price > effectiveRefPrice * 2.4)) {
-          continue;
-        }
-        // Re-verify title match on server unless it was already strictly CLIP-verified
-        const score = matchedTitle ? scoreCanonicalProductMatch(title, matchedTitle, { brandHint: brand }) : 0;
-        const clipOk = typeof raw?.clipSimilarity === "number" && raw.clipSimilarity >= 0.87;
-        if (score < 0.62 && !clipOk) continue;
-
-        validatedBrowserOffers.push({
-          storeId: sid,
-          storeName: canonicalStoreNameFromId(sid, raw?.storeName),
-          matchedTitle: matchedTitle || identity.cleanedTitle,
-          price,
-          url: safeUrl,
-          imageUrl: sanitizeHttpUrl(raw?.imageUrl || ""),
-          inStock: true,
-          matchScore: score || Number(raw?.matchScore || 0.85),
-          clipSimilarity: typeof raw?.clipSimilarity === "number" ? raw.clipSimilarity : undefined,
-          colorSimilarity: typeof raw?.colorSimilarity === "number" ? raw.colorSimilarity : undefined,
-          checkedAt: raw?.checkedAt || new Date().toISOString(),
-          source: "browser_verified",
-        });
+        if (seenHintStores.has(sid) || verifiedCount >= 4) continue;
+        seenHintStores.add(sid);
+        verifiedCount += 1;
+        hintVerificationTasks.push(
+          withTimeout(
+            verifyRetailerOfferOnServer({
+              url: safeUrl,
+              storeId: sid,
+              expectedTitle: title,
+              brandHint: brand || identity.brand,
+              timeoutMs: 6000,
+            }),
+            6500,
+            { ok: false, status: "timeout", reason: "Backend verification timed out" }
+          ).then((ver) => {
+            if (ver?.ok && ver.priceVerified && ver.inStock && ver.price >= 50) {
+              backendVerifiedClientHints.push({
+                storeId: sid,
+                storeName: canonicalStoreNameFromId(sid, raw?.storeName),
+                matchedTitle: ver.matchedTitle || rawTitle || identity.cleanedTitle,
+                price: ver.price,
+                url: ver.url || safeUrl,
+                imageUrl: ver.imageUrl || sanitizeHttpUrl(raw?.imageUrl || ""),
+                inStock: true,
+                priceVerified: true,
+                matchScore: ver.matchScore || 0.85,
+                checkedAt: ver.checkedAt || new Date().toISOString(),
+                source: "backend_verified_hint",
+              });
+            } else if (ver?.status === "out_of_stock") {
+              unavailableOffers.push({
+                storeId: sid,
+                storeName: canonicalStoreNameFromId(sid, raw?.storeName),
+                matchedTitle: ver.matchedTitle || rawTitle,
+                url: safeUrl,
+                inStock: false,
+                reason: ver.reason || "Out of stock",
+              });
+            } else {
+              unverifiedOffers.push({
+                storeId: sid,
+                storeName: canonicalStoreNameFromId(sid, raw?.storeName),
+                matchedTitle: rawTitle,
+                price: reportedPrice,
+                url: safeUrl,
+                reason: ver?.reason || "Client-submitted offer could not be independently verified by the backend",
+              });
+            }
+          })
+        );
       }
     }
 
@@ -1856,7 +1443,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
       for (const raw of browserUnavailableOffers) {
         const sid = normalizeStoreId(raw?.storeId || raw?.storeName);
         if (!sid) continue;
-        validatedBrowserUnavailable.push({
+        unavailableOffers.push({
           storeId: sid,
           storeName: canonicalStoreNameFromId(sid, raw?.storeName),
           matchedTitle: String(raw?.matchedTitle || raw?.title || "").trim().slice(0, 240),
@@ -1867,29 +1454,50 @@ Respond with ONLY a valid JSON object (no markdown fences):
       }
     }
 
-    // 3. Determine which retailers still need a live parallel server check
-    const alreadyFreshStoreIds = new Set();
-    if (!forceRefresh) {
-      for (const o of storedOffers) {
-        const sid = normalizeStoreId(o.storeId || o.storeName);
-        if (sid) alreadyFreshStoreIds.add(sid);
+    if (Array.isArray(browserStatuses)) {
+      for (const st of browserStatuses) {
+        const sid = normalizeStoreId(st?.storeId || st?.storeName);
+        if (!sid) continue;
+        // Never allow client status to claim "verified" without backend verification
+        const safeStatus = String(st?.status || "not_found").slice(0, 40);
+        if (safeStatus === "verified") continue;
+        extraStatuses.push({
+          storeId: sid,
+          storeName: canonicalStoreNameFromId(sid, st?.storeName),
+          status: safeStatus,
+          reason: String(st?.reason || "").slice(0, 140),
+          checkedAt: st?.checkedAt || new Date().toISOString(),
+        });
       }
     }
-    for (const o of validatedBrowserOffers) {
-      alreadyFreshStoreIds.add(o.storeId);
-    }
-    if (normCurrentId && currentPrice >= 50 && safeCurrentUrl && inStock !== false) {
-      alreadyFreshStoreIds.add(normCurrentId);
+
+    // Wait for backend verification of URL hints first (runs in parallel with zero trust in client numbers)
+    if (hintVerificationTasks.length > 0) {
+      await Promise.all(hintVerificationTasks);
     }
 
-    const targetRetailers = getTargetRetailersForCategory(identity.category);
+    // 3. Determine which retailers still need a live parallel backend adapter search
+    const alreadyCoveredStoreIds = new Set();
+    if (!forceRefresh) {
+      for (const sid of cachedCheckedStoreIds) alreadyCoveredStoreIds.add(sid);
+      for (const o of storedOffers) {
+        const sid = normalizeStoreId(o.storeId || o.storeName);
+        if (sid) alreadyCoveredStoreIds.add(sid);
+      }
+    }
+    for (const o of backendVerifiedClientHints) {
+      alreadyCoveredStoreIds.add(o.storeId);
+    }
+
     const missingStores = forceRefresh
-      ? targetRetailers.filter((id) => id !== normCurrentId || !safeCurrentUrl || currentPrice < 50)
-      : targetRetailers.filter((id) => !alreadyFreshStoreIds.has(id));
+      ? targetRetailers.filter((id) => !(currentPriceVerified && id === normCurrentId))
+      : targetRetailers.filter((id) => !alreadyCoveredStoreIds.has(id));
 
     let serverOffers = [];
     let serverUnavailable = [];
     let serverStatuses = [];
+
+    const effectiveRefPrice = verifiedCurrentPrice > 0 ? verifiedCurrentPrice : referencePrice;
 
     if (!skipServerLiveFetch && missingStores.length > 0 && identity.hasSpecificModel) {
       const skipIds = targetRetailers.filter((id) => !missingStores.includes(id));
@@ -1898,96 +1506,177 @@ Respond with ONLY a valid JSON object (no markdown fences):
         referencePrice: effectiveRefPrice,
         skipStoreIds: skipIds,
       });
-      serverOffers = (directData.matches || []).map((m) => ({
-        storeId: normalizeStoreId(m.storeId || m.storeName),
-        storeName: canonicalStoreNameFromId(m.storeId || m.storeName, m.storeName),
-        matchedTitle: m.matchedTitle || m.productTitle || identity.cleanedTitle,
-        price: parseINRNumber(m.price ?? m.priceINR),
-        url: sanitizeHttpUrl(m.url),
-        imageUrl: sanitizeHttpUrl(m.imageUrl || ""),
-        inStock: true,
-        matchScore: Number(m.matchScore ?? m.score ?? 0.8),
-        clipSimilarity: m.clipSimilarity,
-        colorSimilarity: m.colorSimilarity,
-        checkedAt: m.checkedAt || new Date().toISOString(),
-        source: "server_live",
-      }));
+      serverOffers = (directData.matches || [])
+        .filter((m) => {
+          const sid = normalizeStoreId(m.storeId || m.storeName);
+          return sid && isValidRetailerProductUrl(m.url, sid);
+        })
+        .map((m) => ({
+          storeId: normalizeStoreId(m.storeId || m.storeName),
+          storeName: canonicalStoreNameFromId(m.storeId || m.storeName, m.storeName),
+          matchedTitle: m.matchedTitle || m.productTitle || identity.cleanedTitle,
+          price: parseINRNumber(m.price ?? m.priceINR),
+          url: sanitizeHttpUrl(m.url),
+          imageUrl: sanitizeHttpUrl(m.imageUrl || ""),
+          inStock: true,
+          priceVerified: true,
+          matchScore: Number(m.matchScore ?? m.score ?? 0.8),
+          clipSimilarity: m.clipSimilarity,
+          colorSimilarity: m.colorSimilarity,
+          checkedAt: m.checkedAt || new Date().toISOString(),
+          source: "server_live",
+        }));
       serverUnavailable = directData.unavailableOffers || [];
       serverStatuses = directData.retailerStatuses || [];
+    } else if (!forceRefresh && missingStores.length === 0 && (storedOffers.length > 0 || cachedCheckedStoreIds.size > 0)) {
+      cacheHit = true;
     }
 
-    // 4. Merge all verified offers strictly via buildCanonicalComparisonResult
-    const allVerifiedCandidates = [
+    // 4. Hybrid SBERT + Random Forest acceptance gate BEFORE final offer acceptance, caching, or DB writes
+    const candidateVerifiedOffers = [
       ...storedOffers,
       ...serverOffers,
-      ...validatedBrowserOffers,
+      ...backendVerifiedClientHints,
     ];
-    const allUnavailable = [...serverUnavailable, ...validatedBrowserUnavailable];
-    const allStatuses = [...serverStatuses, ...validatedBrowserStatuses];
+
+    // Deduplicate candidates per store before ML classification to avoid redundant inference
+    const dedupBeforeMl = new Map();
+    for (const c of candidateVerifiedOffers) {
+      const sid = normalizeStoreId(c.storeId || c.storeName);
+      if (!sid || !isValidRetailerProductUrl(c.url, sid) || !Number.isFinite(c.price) || c.price < 50) continue;
+      const existing = dedupBeforeMl.get(sid);
+      if (!existing || c.source === "current_verified" || c.source === "server_live") {
+        dedupBeforeMl.set(sid, { ...c, storeId: sid, priceVerified: true });
+      }
+    }
+
+    const dedupList = Array.from(dedupBeforeMl.values());
+    const anchorForMl =
+      verifiedCurrentPrice ||
+      (dedupList.length > 0 ? Math.min(...dedupList.map((o) => o.price)) : effectiveRefPrice);
+
+    const acceptedVerifiedOffers = [];
+    if (dedupList.length > 0) {
+      const scoredList = await withTimeout(
+        Promise.all(
+          dedupList.map(async (offer) => {
+            try {
+              const mlRes = await classifyProductMatch({
+                titleA: identity.cleanedTitle || title,
+                titleB: offer.matchedTitle || title,
+                brandA: identity.brand || brand,
+                brandB: identity.brand || brand,
+                priceA: anchorForMl,
+                priceB: offer.price,
+              });
+              return { offer, mlRes };
+            } catch {
+              return { offer, mlRes: null };
+            }
+          })
+        ),
+        8000,
+        dedupList.map((offer) => ({ offer, mlRes: null }))
+      );
+
+      for (const { offer, mlRes } of scoredList) {
+        if (mlRes) {
+          offer.mlMatchConfidence = mlRes.confidence;
+          offer.sbertSimilarity = mlRes.sbertSimilarity;
+          offer.mlIsMatch = mlRes.isMatch;
+          offer.shapExplanation = mlRes.shapContributions?.slice(0, 4) || [];
+          offer.mlRuntime = mlRes.runtimeSource;
+        }
+        const isCurrentVerified = offer.source === "current_verified";
+        const strictlyClipVerified = typeof offer.clipSimilarity === "number" && offer.clipSimilarity >= 0.87;
+        if (!isCurrentVerified && !strictlyClipVerified && mlRes && mlRes.isMatch === false) {
+          unverifiedOffers.push({
+            storeId: offer.storeId,
+            storeName: offer.storeName,
+            matchedTitle: offer.matchedTitle,
+            price: offer.price,
+            url: offer.url,
+            reason: `Rejected by hybrid SBERT + Random Forest classifier (confidence ${(mlRes.confidence * 100).toFixed(1)}% < threshold ${Math.round((mlRes.thresholdUsed || 0.5) * 100)}%)`,
+          });
+          continue;
+        }
+        acceptedVerifiedOffers.push(offer);
+      }
+    }
+
+    // 5. Merge strictly verified, RF-accepted offers via buildCanonicalComparisonResult
+    const allUnavailable = [...serverUnavailable, ...unavailableOffers];
+    const allStatuses = [...serverStatuses, ...extraStatuses];
 
     const comparison = buildCanonicalComparisonResult({
       identity,
       currentSite,
       currentSiteId: normCurrentId,
-      currentPrice,
+      currentPrice: currentPriceVerified ? verifiedCurrentPrice : 0,
+      currentPriceVerified,
       currentUrl: safeCurrentUrl,
       currentInStock: inStock,
       currentImageUrl: safeImageUrl,
-      verifiedOffers: allVerifiedCandidates,
+      verifiedOffers: acceptedVerifiedOffers,
+      unverifiedOffers,
       unavailableOffers: allUnavailable,
       retailerStatuses: allStatuses,
       freshnessWindowMs: CANONICAL_FRESHNESS_MS,
     });
 
-    // 5. Persist merged verified offers into canonical memory + Redis cache immediately
-    if (comparison.stores.length > 0) {
-      const persistableOffers = comparison.stores.map((s) => ({
-        storeId: s.storeId,
-        storeName: s.storeName,
-        matchedTitle: s.matchedTitle,
-        price: s.price,
-        url: s.url,
-        imageUrl: s.imageUrl,
-        matchScore: s.matchScore,
-        checkedAt: s.checkedAt,
-        source: s.source === "current" ? "verified_page" : s.source,
-      }));
+    // 6. Persist ONLY backend-verified, RF-accepted offers + checked-store coverage into memory + Redis cache
+    const checkedIdsNow = new Set([
+      ...cachedCheckedStoreIds,
+      ...targetRetailers.filter((id) => !missingStores.includes(id)),
+      ...serverStatuses.map((s) => normalizeStoreId(s.storeId || s.storeName)).filter(Boolean),
+      ...comparison.stores.map((s) => s.storeId),
+    ]);
+
+    const persistableOffers = comparison.stores.map((s) => ({
+      storeId: s.storeId,
+      storeName: s.storeName,
+      matchedTitle: s.matchedTitle,
+      price: s.price,
+      url: s.url,
+      imageUrl: s.imageUrl,
+      priceVerified: true,
+      matchScore: s.matchScore,
+      sbertSimilarity: s.sbertSimilarity,
+      mlMatchConfidence: s.mlMatchConfidence,
+      shapExplanation: s.shapExplanation,
+      checkedAt: s.checkedAt,
+      source: s.source === "current_verified" ? "verified_page" : s.source,
+    }));
+
+    if (persistableOffers.length > 0) {
       mergeMemoryCanonicalOffers(canonicalId, persistableOffers);
-      cacheSet(redisKey, { canonicalId, offers: persistableOffers, updatedAt: comparison.verifiedAt }, 1200).catch(() => {});
+    }
+    if (checkedIdsNow.size > 0) {
+      canonicalScanMeta.set(canonicalId, {
+        ts: Date.now(),
+        checkedStoreIds: Array.from(checkedIdsNow),
+        retailerStatuses: comparison.retailerStatuses,
+        unavailableOffers: comparison.unavailableStores,
+      });
+      cacheSet(
+        redisKey,
+        {
+          canonicalId,
+          offers: persistableOffers,
+          checkedStoreIds: Array.from(checkedIdsNow),
+          retailerStatuses: comparison.retailerStatuses,
+          unavailableOffers: comparison.unavailableStores,
+          completedScan: checkedIdsNow.size >= targetRetailers.length,
+          updatedAt: comparison.verifiedAt,
+        },
+        600
+      ).catch(() => {});
     }
 
-    // 6. Optional non-blocking ML scoring + PostgreSQL persistence + genuine price history (strictly bounded timeout)
-    const anchorPrice = comparison.lowestPrice || effectiveRefPrice;
-    if (comparison.stores.length > 0) {
-      await Promise.race([
-        Promise.all(
-          comparison.stores.map(async (store) => {
-            try {
-              const mlRes = await classifyProductMatch({
-                titleA: identity.cleanedTitle || title,
-                titleB: store.matchedTitle || title,
-                brandA: identity.brand || brand,
-                brandB: identity.brand || brand,
-                priceA: anchorPrice,
-                priceB: store.price,
-              });
-              store.mlMatchConfidence = mlRes.confidence;
-              store.sbertSimilarity = mlRes.sbertSimilarity;
-              store.mlIsMatch = mlRes.isMatch;
-              store.shapExplanation = mlRes.shapContributions?.slice(0, 4) || [];
-              store.mlRuntime = mlRes.runtimeSource;
-            } catch {
-              // Non-blocking
-            }
-          })
-        ),
-        sleep(2500),
-      ]);
-    }
-
+    // 7. Persist ONLY verified offers to PostgreSQL & load genuine price history (generous cancellable timeout)
     let genuineHistory = [];
     try {
-      await Promise.race([
+      await withTimeout(
         (async () => {
           const textEmb = await getTextEmbedding(identity.cleanedTitle || title).catch(() => null);
           if (comparison.stores.length > 0) {
@@ -2004,6 +1693,8 @@ Respond with ONLY a valid JSON object (no markdown fences):
                 matchedTitle: s.matchedTitle,
                 price: s.price,
                 url: s.url,
+                inStock: true,
+                priceVerified: true,
                 matchScore: s.sbertSimilarity || s.matchScore || 0,
                 mlMatchConfidence: s.mlMatchConfidence || 0,
                 shapExplanation: s.shapExplanation || null,
@@ -2020,8 +1711,9 @@ Respond with ONLY a valid JSON object (no markdown fences):
             genuineHistory = existingHist.history;
           }
         })(),
-        sleep(2500),
-      ]);
+        6000,
+        null
+      );
     } catch (dbErr) {
       console.warn("[CanonicalCompare] Non-blocking DB step skipped:", dbErr instanceof Error ? dbErr.message : String(dbErr));
     }
@@ -2050,12 +1742,13 @@ Respond with ONLY a valid JSON object (no markdown fences):
         brand: identity.brand || brand,
         category: category || identity.category || "Shopping",
         image: safeImageUrl || comparison.stores[0]?.imageUrl || "",
-        currentPrice: currentOffer ? currentOffer.price : (currentPrice > 0 ? currentPrice : comparison.highestPrice),
+        currentPrice: currentOffer ? currentOffer.price : comparison.highestPrice,
         siteId: normCurrentId || (defaultProductSite ? defaultProductSite.storeId : "store"),
         siteName: currentSite || (defaultProductSite ? defaultProductSite.storeName : "Indian Stores"),
         url: safeCurrentUrl || comparison.lowestStoreUrl || "",
       },
       stores: comparison.stores,
+      unverifiedOffers: comparison.unverifiedOffers,
       unavailableStores: comparison.unavailableStores,
       retailerStatuses: comparison.retailerStatuses,
       checkedStores: comparison.checkedStores,
@@ -2076,6 +1769,8 @@ Respond with ONLY a valid JSON object (no markdown fences):
       verdictHeadline: comparison.verdictHeadline,
       verdictSubtext: comparison.verdictSubtext,
       verifiedAt: comparison.verifiedAt,
+      cacheHit,
+      rfThresholdUsed: getValidatedRfThreshold(),
       history: genuineHistory,
       genuineHistoryCount: genuineHistory.length,
       priceForecast,
@@ -2480,7 +2175,16 @@ Respond with ONLY a valid JSON object (no markdown fences):
     });
   }
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`NetCheapest India server running on http://localhost:${PORT}`);
+    console.log("NetCheapest India server running on http://localhost:3000");
+    warmUpMlPipeline()
+      .then((st) => {
+        console.log(
+          `[ML WarmUp] state=${st.state} duration=${st.durationMs}ms rfThreshold=${st.validatedRfThreshold}`
+        );
+      })
+      .catch((err) => {
+        console.warn("[ML WarmUp] Non-blocking warm-up warning:", err instanceof Error ? err.message : String(err));
+      });
   });
 }
 startServer();

@@ -13,7 +13,9 @@ import {
   canonicalStoreNameFromId,
   extractCanonicalProductIdentity,
   normalizeStoreId,
+  scoreCanonicalProductMatch,
 } from '../engine/canonicalProduct.js';
+import { isValidRetailerProductUrl } from '../services/priceVerifier.js';
 
 export function buildCanonicalKey(title: string, brand = ''): string {
   try {
@@ -69,7 +71,18 @@ export async function getFreshCanonicalOffers(
       .orderBy(retailerPrices.priceInr);
 
     const offers = rows
-      .filter((r) => Number.isFinite(r.priceInr) && r.priceInr >= 50 && /^https?:\/\//i.test(r.productUrl || ''))
+      .filter((r) => {
+        if (!Number.isFinite(r.priceInr) || r.priceInr < 50 || r.priceInr > 2_000_000) return false;
+        const normId = normalizeStoreId(r.storeId || r.storeName);
+        if (!isValidRetailerProductUrl(r.productUrl || '', normId).valid) return false;
+        if (r.matchedTitle && productRow.title) {
+          const score = scoreCanonicalProductMatch(productRow.title, r.matchedTitle, {
+            brandHint: productRow.brand || '',
+          });
+          if (score < 0.55) return false;
+        }
+        return true;
+      })
       .map((r) => {
         const normId = normalizeStoreId(r.storeId || r.storeName);
         return {
@@ -78,6 +91,8 @@ export async function getFreshCanonicalOffers(
           matchedTitle: r.matchedTitle || productRow.title,
           price: r.priceInr,
           url: r.productUrl,
+          priceVerified: true,
+          inStock: true,
           matchScore: Number(r.matchScore || 0.8),
           mlMatchConfidence: Number(r.mlMatchConfidence || 0),
           checkedAt: new Date(r.lastCheckedAt).toISOString(),
@@ -129,6 +144,9 @@ export async function upsertProductWithPrices(params: {
     matchedTitle: string;
     price: number;
     url: string;
+    priceVerified?: boolean;
+    inStock?: boolean;
+    verificationSource?: string;
     matchScore?: number;
     mlMatchConfidence?: number;
     shapExplanation?: unknown;
@@ -199,8 +217,14 @@ export async function upsertProductWithPrices(params: {
 
   if (!productRow) return null;
 
-  for (const store of params.stores) {
-    if (!store.url || !Number.isFinite(store.price) || store.price < 50) continue;
+  const verifiedStoresToSave = params.stores.filter((store) => {
+    if (!store || store.priceVerified === false || store.inStock === false) return false;
+    if (!store.url || !Number.isFinite(store.price) || store.price < 50 || store.price > 2_000_000) return false;
+    const normStoreId = normalizeStoreId(store.storeId || store.storeName) || store.storeId;
+    return isValidRetailerProductUrl(store.url, normStoreId).valid;
+  });
+
+  for (const store of verifiedStoresToSave) {
     const normStoreId = normalizeStoreId(store.storeId || store.storeName) || store.storeId;
     const normStoreName = canonicalStoreNameFromId(normStoreId, store.storeName);
     await db
@@ -231,10 +255,9 @@ export async function upsertProductWithPrices(params: {
       });
   }
 
-  // Record a genuine lowest-price snapshot into price_history if we have at least one verified store
-  // Avoid duplicate snapshots with identical price within 30 seconds unless explicitly requested as a manual snapshot
-  if (params.stores.length > 0) {
-    const cheapest = [...params.stores].sort((a, b) => a.price - b.price)[0];
+  // Record a genuine lowest-price snapshot into price_history ONLY from verified in-stock offers
+  if (verifiedStoresToSave.length > 0) {
+    const cheapest = [...verifiedStoresToSave].sort((a, b) => a.price - b.price)[0];
     const recent = await db
       .select()
       .from(priceHistory)

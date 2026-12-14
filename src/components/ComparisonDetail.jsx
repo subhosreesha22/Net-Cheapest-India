@@ -219,10 +219,39 @@ export function ComparisonDetail({
                     </div>
                   )}
 
+                  {Array.isArray(comparison.unverifiedOffers) && comparison.unverifiedOffers.length > 0 && (
+                    <div className="mt-5 pt-4 border-t border-[#F1ECF4]">
+                      <p className="text-xs font-semibold text-[#8A443A] mb-2">
+                        Unverified listings (excluded from lowest-price calculation)
+                      </p>
+                      <div className="space-y-2">
+                        {comparison.unverifiedOffers.map((item, idx) => (
+                          <div
+                            key={`unv-${item.storeId || item.storeName}-${idx}`}
+                            className="rounded-xl bg-[#FDF6F3] border border-[#F3DDD4] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#26212C]">
+                                {item.storeName}
+                                {item.reportedPrice ? ` · Reported ${formatINR(item.reportedPrice)}` : ''}
+                              </p>
+                              <p className="text-[11px] text-[#7C4E47] line-clamp-1">
+                                {item.reason || 'Selling price could not be independently verified'}
+                              </p>
+                            </div>
+                            <span className="text-xs font-semibold text-[#8A443A] whitespace-nowrap shrink-0">
+                              Unverified
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {Array.isArray(comparison.unavailableStores) && comparison.unavailableStores.length > 0 && (
                     <div className="mt-5 pt-4 border-t border-[#F1ECF4]">
                       <p className="text-xs font-semibold text-[#6E647D] mb-2">
-                        Unavailable or unverified listings
+                        Unavailable listings
                       </p>
                       <div className="space-y-2">
                         {comparison.unavailableStores.map((item, idx) => (

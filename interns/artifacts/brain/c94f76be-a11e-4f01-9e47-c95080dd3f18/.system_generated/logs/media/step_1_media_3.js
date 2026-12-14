@@ -1,7 +1,3 @@
-/**
- * NetCheapest Content Script (India / INR Edition)
- */
-
 (function () {
   let detectedProduct = null;
   let comparisonResult = null;

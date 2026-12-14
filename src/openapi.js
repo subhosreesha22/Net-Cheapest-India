@@ -2,25 +2,30 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'NetCheapest India API',
-    version: '2.6.0',
+    version: '2.8.0',
     description:
-      'Indian retail INR price comparison platform with Gemini Vision, PyTorch CLIP + Sentence-BERT embeddings in PostgreSQL pgvector, Random Forest product matching, XGBoost INR price forecasting, SHAP Explainable AI, Redis caching, automated price tracking, and real-time drop alerts.',
+      'Full-stack Indian e-commerce price comparison, zero-trust backend price verification, canonical product matching (Transformers.js SBERT + CLIP + Random Forest + Exact TreeSHAP), Cloud SQL PostgreSQL + pgvector similarity search, automated price tracking, and watchlist alerts.',
   },
-  servers: [{ url: '/', description: 'Current NetCheapest India Server' }],
+  servers: [{ url: '/', description: 'Current server origin' }],
   components: {
     securitySchemes: {
       BearerAuth: {
         type: 'http',
         scheme: 'bearer',
-        bearerFormat: 'Firebase ID Token (JWT)',
+        bearerFormat: 'Firebase JWT',
       },
     },
   },
   paths: {
-    '/api/compare-product': {
+    '/api/health': {
+      get: {
+        summary: 'System health, ML warm-up state, cache, and database readiness',
+        responses: { '200': { description: 'Health payload' } },
+      },
+    },
+    '/api/canonical-compare': {
       post: {
-        tags: ['Price Comparison'],
-        summary: 'Compare live INR prices across Indian stores with ML match scoring, SHAP explanations & genuine price history',
+        summary: 'Zero-trust canonical cross-retailer price comparison (used by web app and Chrome extension)',
         requestBody: {
           required: true,
           content: {
@@ -29,50 +34,60 @@ export const openApiSpec = {
                 type: 'object',
                 required: ['title'],
                 properties: {
-                  title: { type: 'string', example: 'Nike Air Force 1 07 Sneakers For Men' },
-                  brand: { type: 'string', example: 'Nike' },
-                  category: { type: 'string', example: 'Shoes' },
-                  referencePrice: { type: 'number', example: 7495 },
-                  forceSnapshot: { type: 'boolean', example: false },
+                  title: { type: 'string' },
+                  brand: { type: 'string' },
+                  category: { type: 'string' },
+                  currentSite: { type: 'string' },
+                  currentSiteId: { type: 'string' },
+                  currentPrice: { type: 'number', description: 'Untrusted client hint — independently verified on backend' },
+                  currentUrl: { type: 'string' },
+                  imageUrl: { type: 'string' },
+                  forceRefresh: { type: 'boolean' },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Verified store comparison, genuine PostgreSQL price history, ML match scores, and XGBoost forecast (when >= 5 genuine records exist)' },
+          '200': {
+            description: 'Verified stores, isolated unverifiedOffers, unavailableStores, canonicalId, and genuine price history',
+          },
         },
       },
     },
-    '/api/visual-compare': {
+    '/api/compare-product': {
       post: {
-        tags: ['Price Comparison'],
-        summary: 'Visual product identification & cross-store comparison (Gemini Vision + CLIP embeddings)',
+        summary: 'Compare a product across Indian stores with live backend verification',
         requestBody: {
           required: true,
           content: {
             'application/json': {
               schema: {
                 type: 'object',
+                required: ['title'],
                 properties: {
-                  productTitle: { type: 'string' },
+                  title: { type: 'string' },
                   brand: { type: 'string' },
-                  currentSite: { type: 'string' },
-                  currentPrice: { type: 'number' },
-                  imageUrl: { type: 'string' },
-                  imageBase64: { type: 'string' },
+                  category: { type: 'string' },
+                  referencePrice: { type: 'number' },
+                  forceRefresh: { type: 'boolean' },
                 },
               },
             },
           },
         },
-        responses: { 200: { description: 'Identified product, verified Indian retail matches, and store search links' } },
+        responses: { '200': { description: 'Verified cross-retailer comparison payload' } },
+      },
+    },
+    '/api/visual-compare': {
+      post: {
+        summary: 'Visual product identification and cross-store comparison using Gemini Vision + CLIP guard',
+        responses: { '200': { description: 'Visual comparison matches and store links' } },
       },
     },
     '/api/ml/match': {
       post: {
-        tags: ['ML & Explainable AI'],
-        summary: 'Classify whether two Indian product listings match using Sentence-BERT + Random Forest + SHAP',
+        summary: 'Hybrid SBERT + Random Forest product pair match classification with Exact TreeSHAP explanations',
         requestBody: {
           required: true,
           content: {
@@ -81,149 +96,86 @@ export const openApiSpec = {
                 type: 'object',
                 required: ['titleA', 'titleB'],
                 properties: {
-                  titleA: { type: 'string', example: 'Apple iPhone 15 128GB Black' },
-                  titleB: { type: 'string', example: 'APPLE iPhone 15 (Black, 128 GB)' },
-                  brandA: { type: 'string', example: 'Apple' },
-                  brandB: { type: 'string', example: 'Apple' },
-                  priceA: { type: 'number', example: 69900 },
-                  priceB: { type: 'number', example: 68999 },
+                  titleA: { type: 'string' },
+                  titleB: { type: 'string' },
+                  brandA: { type: 'string' },
+                  brandB: { type: 'string' },
+                  priceA: { type: 'number' },
+                  priceB: { type: 'number' },
                 },
               },
             },
           },
         },
-        responses: { 200: { description: 'Match classification, confidence score, SBERT cosine similarity, and SHAP feature attributions' } },
+        responses: { '200': { description: 'Match classification, validated threshold, and Exact TreeSHAP contributions' } },
+      },
+    },
+    '/api/ml/verify-visual-match': {
+      post: {
+        summary: 'Verify candidate product images using CLIP ViT-B/32 (512-dim) and 64-bin foreground RGB color histogram',
+        responses: { '200': { description: 'Per-candidate CLIP and color similarity scores' } },
       },
     },
     '/api/ml/predict-price': {
       post: {
-        tags: ['ML & Explainable AI'],
-        summary: 'Forecast next INR price & Buy Now or Wait advice using XGBoost + SHAP (strictly requires >= 5 genuine history records)',
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['historyPrices'],
-                properties: {
-                  historyPrices: {
-                    type: 'array',
-                    items: { type: 'number' },
-                    example: [7495, 7395, 7295, 7195, 7095],
-                  },
-                  targetMonth: { type: 'integer', minimum: 1, maximum: 12 },
-                },
-              },
-            },
-          },
-        },
-        responses: { 200: { description: 'XGBoost forecast and SHAP attributions, or collecting-data notice when < 5 records' } },
+        summary: 'Gradient-Boosted INR price forecast with Exact TreeSHAP (requires >= 5 genuine historical points)',
+        responses: { '200': { description: 'Forecast payload or COLLECTING_DATA gate' } },
       },
     },
     '/api/ml/similar': {
       post: {
-        tags: ['Vector Search (pgvector)'],
-        summary: 'Find semantically similar tracked products in PostgreSQL pgvector using Transformers.js Sentence-BERT (or optional FastAPI)',
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['query'],
-                properties: {
-                  query: { type: 'string', example: 'wireless noise cancelling headphones' },
-                  limit: { type: 'integer', default: 6 },
-                },
-              },
-            },
-          },
-        },
-        responses: { 200: { description: 'Top similar products ranked by pgvector cosine similarity' } },
+        summary: 'Semantic product similarity search via PostgreSQL pgvector (384-dim SBERT)',
+        responses: { '200': { description: 'Top similar catalog products' } },
       },
     },
     '/api/ml/similar-image': {
       post: {
-        tags: ['Vector Search (pgvector)'],
-        summary: 'Find visually similar tracked products using in-process Transformers.js CLIP (512-dim) and PostgreSQL pgvector',
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['imageBase64'],
-                properties: {
-                  imageBase64: { type: 'string', description: 'Base64-encoded PNG/JPG/WebP product image' },
-                  mimeType: { type: 'string', example: 'image/jpeg' },
-                  limit: { type: 'integer', default: 6 },
-                },
-              },
-            },
-          },
-        },
-        responses: { 200: { description: 'Top visually similar products ranked by CLIP pgvector cosine similarity' } },
+        summary: 'Visual product similarity search via PostgreSQL pgvector (512-dim CLIP)',
+        responses: { '200': { description: 'Top visually similar catalog products' } },
       },
     },
     '/api/ml/evaluation': {
       get: {
-        tags: ['ML & Explainable AI'],
-        summary: 'Retrieve real trained model evaluation metrics (Accuracy, Precision, Recall, F1, Confusion Matrix, MAE, RMSE, R2)',
-        responses: { 200: { description: 'Live model evaluation metrics from trained Random Forest and XGBoost models' } },
+        summary: 'Live ML evaluation report (5-fold CV, 75/25 hold-out, traditional baselines, per-product chronological regression, dataset provenance)',
+        responses: { '200': { description: 'Complete evaluation metrics' } },
       },
     },
     '/api/watchlist': {
       get: {
-        tags: ['Watchlist & Alerts'],
+        summary: 'List authenticated user saved watchlist items',
         security: [{ BearerAuth: [] }],
-        summary: 'List authenticated user watchlists persisted in PostgreSQL',
-        responses: { 200: { description: 'User watchlist items' }, 401: { description: 'Unauthorized' } },
+        responses: { '200': { description: 'Watchlist items' }, '401': { description: 'Unauthorized' } },
       },
       post: {
-        tags: ['Watchlist & Alerts'],
+        summary: 'Create or update a watchlist price drop alert',
         security: [{ BearerAuth: [] }],
-        summary: 'Create or update a product price-drop watchlist alert',
-        responses: { 200: { description: 'Saved watchlist item' }, 401: { description: 'Unauthorized' } },
+        responses: { '200': { description: 'Saved watchlist item' }, '401': { description: 'Unauthorized' } },
       },
     },
     '/api/watchlist/{id}': {
       patch: {
-        tags: ['Watchlist & Alerts'],
+        summary: 'Update target INR price or notification preferences',
         security: [{ BearerAuth: [] }],
-        summary: 'Update target INR price or email/browser notification settings',
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
-        responses: { 200: { description: 'Updated watchlist item' }, 401: { description: 'Unauthorized' } },
+        responses: { '200': { description: 'Updated item' } },
       },
       delete: {
-        tags: ['Watchlist & Alerts'],
+        summary: 'Delete a watchlist item',
         security: [{ BearerAuth: [] }],
-        summary: 'Delete a watchlist item owned by the signed-in user',
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
-        responses: { 200: { description: 'Deleted confirmation' }, 401: { description: 'Unauthorized' } },
+        responses: { '200': { description: 'Deleted confirmation' } },
       },
     },
     '/api/alerts': {
       get: {
-        tags: ['Watchlist & Alerts'],
+        summary: 'Fetch triggered price drop alert notifications for the authenticated user',
         security: [{ BearerAuth: [] }],
-        summary: 'Fetch triggered email and browser price-drop notifications for the signed-in user',
-        responses: { 200: { description: 'Alert history' }, 401: { description: 'Unauthorized' } },
+        responses: { '200': { description: 'Alert notifications list' } },
       },
     },
     '/api/tracker/run': {
       post: {
-        tags: ['Automated Price Tracking'],
+        summary: 'Trigger an immediate verified price-check cycle for the authenticated user watchlist',
         security: [{ BearerAuth: [] }],
-        summary: 'Trigger a genuine live price refresh across the signed-in user watchlist and dispatch triggered alerts',
-        responses: { 200: { description: 'Tracking cycle summary and triggered alerts' }, 401: { description: 'Unauthorized' } },
-      },
-    },
-    '/api/health': {
-      get: {
-        tags: ['System'],
-        summary: 'API health check',
-        responses: { 200: { description: 'Service status' } },
+        responses: { '200': { description: 'Tracker run summary and updated items' } },
       },
     },
   },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { compareCustomQuery, formatINR } from './engine/netcheapestEngine.js';
+import { formatINR } from './engine/netcheapestEngine.js';
 import { downloadExtensionZip } from './engine/extensionPackager.js';
 import { Header } from './components/Header.jsx';
 import { HeroSection } from './components/HeroSection.jsx';
@@ -92,6 +92,7 @@ export default function App() {
         url: '',
       },
       stores: [],
+      unverifiedOffers: [],
       unavailableStores: [],
       checkedStores: [],
       failedStores: [],
@@ -251,34 +252,52 @@ export default function App() {
     showToast(`Updated target price to ${formatINR(targetPrice)}.`);
   };
 
-  const handleCheckAllPrices = () => {
+  const handleCheckAllPrices = async () => {
+    if (!trackers.length) return;
     let hitCount = 0;
-    setTrackers((prev) =>
-      prev.map((item) => {
-        const comp = compareCustomQuery(item.title, String(item.currentPrice));
-        const reached = comp.lowestPrice <= item.targetPrice;
-        if (reached) {
-          hitCount += 1;
-          notifyBrowserIfAllowed(
-            `Price Drop Alert: ${item.title}`,
-            `Now ${formatINR(comp.lowestPrice)} on ${comp.lowestStore}`
-          );
+    const updated = await Promise.all(
+      trackers.map(async (item) => {
+        try {
+          const res = await fetch('/api/compare-product', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: item.title,
+              referencePrice: item.currentPrice || item.lowestPrice || 0,
+              forceRefresh: true,
+            }),
+          });
+          const comp = await res.json().catch(() => null);
+          if (!res.ok || !comp || !comp.lowestPrice || !(comp.stores?.length > 0)) {
+            return item;
+          }
+          const reached = comp.lowestPrice <= item.targetPrice;
+          if (reached) {
+            hitCount += 1;
+            notifyBrowserIfAllowed(
+              `Price Drop Alert: ${item.title}`,
+              `Now ${formatINR(comp.lowestPrice)} on ${comp.lowestStore}`
+            );
+          }
+          return {
+            ...item,
+            lowestPrice: comp.lowestPrice,
+            lowestStore: comp.lowestStore,
+            url: comp.lowestStoreUrl || item.url,
+            alertTriggered: reached,
+            lastAlertDate: reached ? new Date().toISOString() : item.lastAlertDate,
+          };
+        } catch {
+          return item;
         }
-        return {
-          ...item,
-          lowestPrice: comp.lowestPrice,
-          lowestStore: comp.lowestStore,
-          url: comp.lowestStoreUrl,
-          alertTriggered: reached,
-          lastAlertDate: reached ? new Date().toISOString() : item.lastAlertDate,
-        };
       })
     );
+    setTrackers(updated);
 
     showToast(
       hitCount > 0
         ? `Watchlist checked: ${hitCount} tracked ${hitCount === 1 ? 'item has' : 'items have'} reached your target price.`
-        : 'Watchlist checked. Your saved target alerts are up to date.'
+        : 'Watchlist checked against live verified store prices.'
     );
   };
 

@@ -37,7 +37,16 @@ export async function runAutomatedPriceTrackingCycle(fetchLiveStoresFn, options 
 
     try {
       const live = await fetchLiveStoresFn(wl.title, wl.brand || '');
-      const matches = Array.isArray(live?.matches) ? live.matches : [];
+      const rawMatches = Array.isArray(live?.matches) ? live.matches : [];
+      const matches = rawMatches.filter(
+        (m) =>
+          m &&
+          m.priceVerified !== false &&
+          m.inStock !== false &&
+          Number(m.priceINR) > 0 &&
+          typeof m.url === 'string' &&
+          /^https:\/\//i.test(m.url)
+      );
       if (matches.length === 0) continue;
 
       const sorted = [...matches].sort((a, b) => Number(a.priceINR) - Number(b.priceINR));
@@ -53,12 +62,15 @@ export async function runAutomatedPriceTrackingCycle(fetchLiveStoresFn, options 
         category: 'Tracked',
         textEmbedding: embResult?.embedding || null,
         stores: sorted.map((m) => ({
-          storeId: String(m.storeName || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
+          storeId: String(m.storeId || m.storeName || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
           storeName: String(m.storeName || ''),
           matchedTitle: String(m.productTitle || wl.title),
           price: Number(m.priceINR),
           url: String(m.url || ''),
           matchScore: Number(m.score || 0),
+          priceVerified: true,
+          inStock: true,
+          verificationSource: String(m.verificationSource || 'retailer_adapter'),
         })),
         source,
       });

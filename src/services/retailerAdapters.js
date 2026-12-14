@@ -7,6 +7,27 @@ import {
   normalizeBrandAndAccents,
   scoreCanonicalProductMatch,
 } from '../engine/canonicalProduct.js';
+import { safeExternalFetch } from './networkGuard.js';
+import { STORE_DOMAIN_ALLOWLIST, isValidRetailerProductUrl } from './priceVerifier.js';
+
+const STORE_COOLDOWN_UNTIL = new Map();
+const STORE_COOLDOWN_MS = 90 * 1000;
+
+function isStoreInCooldown(storeId) {
+  const until = STORE_COOLDOWN_UNTIL.get(storeId);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    STORE_COOLDOWN_UNTIL.delete(storeId);
+    return false;
+  }
+  return true;
+}
+
+function recordStoreCooldown(storeId, status) {
+  if (storeId && (status === 'blocked' || status === 'rate_limited')) {
+    STORE_COOLDOWN_UNTIL.set(storeId, Date.now() + STORE_COOLDOWN_MS);
+  }
+}
 
 const BROWSER_HEADERS = {
   'User-Agent':
@@ -45,7 +66,7 @@ function parseSellingINR(raw) {
  * Reliable HTTP fetch with timeout, 1 retry on transient failure, and explicit status classification.
  */
 async function fetchWithRetry(url, options = {}) {
-  const { timeoutMs = 5500, retries = 1, headers = {}, expectJson = false } = options;
+  const { timeoutMs = 5500, retries = 1, headers = {}, expectJson = false, allowedDomains = null } = options;
   let lastStatus = 0;
   let lastReason = '';
 
@@ -54,8 +75,10 @@ async function fetchWithRetry(url, options = {}) {
       await sleep(280 + attempt * 220);
     }
     try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(timeoutMs),
+      const { response: res } = await safeExternalFetch(url, {
+        allowedDomains,
+        maxRedirects: 3,
+        timeoutMs,
         headers: {
           ...BROWSER_HEADERS,
           ...(expectJson ? { Accept: 'application/json, text/plain, */*' } : { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }),
@@ -130,6 +153,8 @@ function selectBestCandidate(cards, targetTitle, brandHint, referencePrice = 0, 
 
   for (const card of cards) {
     if (!card || !card.title || !card.url) continue;
+    const urlCheck = isValidRetailerProductUrl(card.url, card.storeId || '');
+    if (!urlCheck.valid) continue;
 
     let score = 0;
     if (visualOnlyMode) {
@@ -143,16 +168,16 @@ function selectBestCandidate(cards, targetTitle, brandHint, referencePrice = 0, 
     }
 
     if (card.inStock === false) {
-      unavailable.push({ ...card, matchScore: score, inStock: false, reason: 'Out of stock' });
+      unavailable.push({ ...card, url: urlCheck.url, matchScore: score, inStock: false, reason: 'Out of stock' });
       continue;
     }
     if (!card.price || card.price < minPrice || card.price > maxPrice) {
       if (!card.price) {
-        unavailable.push({ ...card, matchScore: score, inStock: true, reason: 'Selling price unavailable' });
+        unavailable.push({ ...card, url: urlCheck.url, matchScore: score, inStock: true, reason: 'Selling price unavailable' });
       }
       continue;
     }
-    verified.push({ ...card, matchScore: score, inStock: true });
+    verified.push({ ...card, url: urlCheck.url, matchScore: score, inStock: true, priceVerified: true });
   }
 
   verified.sort((a, b) => b.matchScore - a.matchScore || a.price - b.price);
@@ -797,8 +822,23 @@ export async function searchAllRetailersInParallel({
           checkedAt: new Date().toISOString(),
         };
       }
+      if (isStoreInCooldown(storeId)) {
+        return {
+          storeId,
+          storeName: canonicalStoreNameFromId(storeId),
+          status: 'rate_limited',
+          offers: [],
+          unavailableOffers: [],
+          reason: 'Temporarily in cooldown after anti-bot/rate-limit response',
+          checkedAt: new Date().toISOString(),
+        };
+      }
       try {
-        return await adapter(queries, effectiveTitle, effectiveBrand, referencePrice, visualOnlyMode);
+        const res = await adapter(queries, effectiveTitle, effectiveBrand, referencePrice, visualOnlyMode);
+        if (res.status === 'blocked' || res.status === 'rate_limited') {
+          recordStoreCooldown(storeId, res.status);
+        }
+        return res;
       } catch (err) {
         return {
           storeId,
@@ -836,6 +876,8 @@ export async function searchAllRetailersInParallel({
         url: o.url,
         imageUrl: o.imageUrl || '',
         inStock: true,
+        priceVerified: true,
+        verificationMethod: 'retailer_adapter',
         matchScore: o.matchScore,
         score: o.matchScore,
         checkedAt: res.checkedAt,

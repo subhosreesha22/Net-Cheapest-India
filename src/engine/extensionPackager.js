@@ -4,7 +4,7 @@ const MANIFEST_JSON = `{
   "manifest_version": 3,
   "name": "NetCheapest India - Price Finder & Tracker",
   "short_name": "NetCheapest",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "description": "Live INR price & picture comparison across Indian shopping websites.",
   "icons": {
     "16": "assets/icon16.png",
@@ -788,8 +788,8 @@ const COMPARISON_ENGINE_JS = `/**
     'toddlers', 'infant', 'ideal', 'gift', 'gifts', 'month', 'months', 'year', 'years',
     'cm', 'mm', 'pcs', 'piece', 'pieces', 'label', 'brand', 'collection', 'style',
     'stylish', 'trendy', 'fashion', 'fashionable', 'designer', 'fancy', 'luxury',
-    'elegant', 'classy', 'beautiful', 'gorgeous', 'modern', 'casual', 'formal',
-    'festive', 'party', 'partywear', 'wedding', 'bridal', 'evening', 'daily',
+    'elegant', 'classy', 'beautiful', 'gorgeous', 'modern', 'casual', 'casuals', 'formal',
+    'festive', 'party', 'partywear', 'wedding', 'bridal', 'evening', 'daily', 'adult', 'adults',
     'everyday', 'office', 'college', 'travel', 'regular', 'wear', 'occasion',
     'hand', 'shoulder', 'crossbody', 'chain', 'strap', 'straps', 'detachable',
     'adjustable', 'removable', 'convertible', 'spacious', 'compact', 'flap', 'zip',
@@ -1015,26 +1015,38 @@ const COMPARISON_ENGINE_JS = `/**
     const spfM = norm.match(/\\bspf[\\s-]*(\\d{1,3})\\b/i);
     if (spfM) spf = 'spf' + spfM[1];
     let storage = '';
+    let ram = '';
     const stRe = /\\b(\\d+)\\s*(gb|tb)\\b/gi;
     let stM;
     while ((stM = stRe.exec(norm)) !== null) {
       const v = Number(stM[1]);
       const u = stM[2].toLowerCase();
       if (u === 'tb' || v >= 32) {
-        storage = v + u;
-        break;
+        if (!storage) storage = v + u;
+      } else if (u === 'gb' && v >= 2 && v <= 24) {
+        if (!ram) ram = v + 'gb';
       }
+    }
+    let size = '';
+    const numSizeM = norm.match(/\\b(uk|us|eu|ind)[\\s-]*(\\d{1,2}(?:\\.5)?)\\b/i);
+    if (numSizeM) {
+      size = numSizeM[1].toLowerCase() + numSizeM[2];
+    } else {
+      const appSizeM = norm.match(/\\bsize[\\s:-]*(xs|s|m|l|xl|xxl|xxxl|2xl|3xl|\\d{1,2})\\b/i);
+      if (appSizeM) size = 'size' + appSizeM[1].toLowerCase();
     }
     let packCount = '';
     const packM = norm.match(/\\b(?:pack|set|combo)\\s+of\\s+(\\d{1,2})\\b/i);
     if (packM && Number(packM[1]) > 1) packCount = 'pack' + packM[1];
-    return { quantity, spf, storage, packCount };
+    return { quantity, spf, storage, ram, size, packCount };
   }
 
   function hasConflictingSpecs(a, b) {
     if (a.quantity && b.quantity && a.quantity !== b.quantity) return true;
     if (a.spf && b.spf && a.spf !== b.spf) return true;
     if (a.storage && b.storage && a.storage !== b.storage) return true;
+    if (a.ram && b.ram && a.ram !== b.ram) return true;
+    if (a.size && b.size && a.size !== b.size) return true;
     if (a.packCount && b.packCount && a.packCount !== b.packCount) return true;
     return false;
   }
@@ -1089,10 +1101,22 @@ const COMPARISON_ENGINE_JS = `/**
     return s.replace(/\\s+/g, ' ').trim();
   }
 
+  function isSignificantModelNumber(tok) {
+    const s = String(tok || '').trim();
+    if (!/^\\d{1,2}$/.test(s)) return false;
+    if (s === '07') return true;
+    const n = Number(s);
+    return Number.isInteger(n) && n >= 1 && n <= 25;
+  }
+
   function tokenizeTitle(title) {
     const core = extractCoreTitle(title);
     const raw = normalizeBrandAndAccents(core)
       .replace(/\\bspf[\\s-]+(\\d{1,3})\\b/gi, 'spf$1')
+      .replace(/\\b(?:up\\s*to\\s+)?\\d+\\s*(?:hours?|hrs?|days?|months?|years?|yrs?)\\b/gi, ' ')
+      .replace(/\\b(?:pack|set|combo)\\s+of\\s+\\d{1,2}\\b/gi, ' ')
+      .replace(/\\b(?:uk|us|eu|ind|size)[\\s:-]*\\d{1,2}(?:\\.5)?\\b/gi, ' ')
+      .replace(/\\b\\d+\\s*(?:pcs|pieces?|units?|pairs?)\\b/gi, ' ')
       .replace(/(\\d+(?:\\.\\d+)?)\\s+(gb|tb|mb|ml|gm|gms|g|kg|l|oz|cm|mm|hz|w|mah|inch)\\b/gi, '$1$2')
       .replace(/(\\d+)\\.(\\d+)(ml|gm|g|kg|oz|cm|mm|inch)\\b/gi, '$1$2$3')
       .replace(/([a-z])-([a-z])/g, '$1 $2')
@@ -1100,7 +1124,7 @@ const COMPARISON_ENGINE_JS = `/**
       .replace(/[^a-z0-9\\s]+/g, ' ')
       .split(/\\s+/)
       .map((t) => PLURAL_NORM_MAP[t] || t)
-      .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
+      .filter((t) => (t.length >= 2 || /^\\d$/.test(t)) && !STOP_WORDS.has(t))
       .filter((t) => !isInternalTrailingBatchCode(t, title));
 
     const seen = new Set();
@@ -1122,7 +1146,7 @@ const COMPARISON_ENGINE_JS = `/**
       : new Set([tokens[0]]);
     return tokens
       .slice(1)
-      .filter((t) => !brandWords.has(t) && !GENERIC_CATEGORY_WORDS.has(t) && !isOptionalVolumeOrWeightToken(t) && !/^spf\\d+$/i.test(t) && (t.length >= 3 || /[0-9]/.test(t)));
+      .filter((t) => !brandWords.has(t) && !GENERIC_CATEGORY_WORDS.has(t) && !isOptionalVolumeOrWeightToken(t) && !/^spf\\d+$/i.test(t) && (t.length >= 3 || isSignificantModelNumber(t) || (/[0-9]/.test(t) && t.length >= 2)));
   }
 
   function hasSpecificModelIdentifier(title, brandHint) {
@@ -1143,8 +1167,8 @@ const COMPARISON_ENGINE_JS = `/**
       !isOptionalVolumeOrWeightToken(t) &&
       !/^spf\\d+$/i.test(t) &&
       !/^\\d+(?:gb|tb)$/i.test(t) &&
-      !(/^\\d{1,2}$/.test(t) && t !== '07') &&
-      (t.length >= 3 || /\\d/.test(t))
+      !(/^\\d{1,2}$/.test(t) && !isSignificantModelNumber(t)) &&
+      (t.length >= 3 || isSignificantModelNumber(t) || /\\d/.test(t))
     );
     const specFolded = Array.from(new Set(specRaw.map(foldDoubleLetters))).sort();
     const parts = [];
@@ -1157,6 +1181,7 @@ const COMPARISON_ENGINE_JS = `/**
       if (colors.length > 0) parts.push(colors[0]);
     }
     if (attrs.spf) parts.push(attrs.spf);
+    if (attrs.ram) parts.push(attrs.ram);
     if (attrs.storage) parts.push(attrs.storage);
     if (attrs.quantity) parts.push(attrs.quantity);
     if (attrs.packCount) parts.push(attrs.packCount);
@@ -1218,16 +1243,26 @@ const COMPARISON_ENGINE_JS = `/**
       compactCand.includes(brand);
     if (!brandOk) return 0;
 
-    const modelTokens = srcTokens.filter((t) => {
+    const isMandatoryNum = (t) => {
       if (!/[0-9]/.test(t) || /^(1|2|3|4|5)g$/i.test(t)) return false;
       if (isOptionalVolumeOrWeightToken(t)) return false;
       if (/^spf\\d+$/i.test(t)) return false;
-      if (/^[0-9]{1,2}$/.test(t) && t !== '07') return false;
+      if (/^[0-9]{1,2}$/.test(t) && !isSignificantModelNumber(t)) return false;
       return true;
-    });
+    };
+    const modelTokens = srcTokens.filter(isMandatoryNum);
+    const candModelTokens = candTokens.filter(isMandatoryNum);
     for (const model of modelTokens) {
       const compactModel = model.replace(/-/g, '');
-      if (candTokens.indexOf(model) === -1 && !compactCand.includes(compactModel)) {
+      const ok = /^[0-9]{1,2}$/.test(model)
+        ? candTokens.indexOf(model) !== -1
+        : (candTokens.indexOf(model) !== -1 || compactCand.includes(compactModel));
+      if (!ok) {
+        return 0;
+      }
+    }
+    for (const model of candModelTokens) {
+      if (isSignificantModelNumber(model) && srcTokens.indexOf(model) === -1) {
         return 0;
       }
     }
@@ -1245,7 +1280,7 @@ const COMPARISON_ENGINE_JS = `/**
 
     const allSpecificSrc = srcTokens
       .slice(1)
-      .filter((t) => !GENERIC_CATEGORY_WORDS.has(t) && !isOptionalVolumeOrWeightToken(t) && !/^spf\\d+$/i.test(t) && (t.length >= 3 || (/[0-9]/.test(t) && (!/^[0-9]{1,2}$/.test(t) || t === '07'))));
+      .filter((t) => !GENERIC_CATEGORY_WORDS.has(t) && !isOptionalVolumeOrWeightToken(t) && !/^spf\\d+$/i.test(t) && (t.length >= 3 || isSignificantModelNumber(t) || (/[0-9]/.test(t) && t.length >= 2)));
     if (allSpecificSrc.length === 0) return 0;
 
     let specificSrcHits = 0;
@@ -1642,14 +1677,9 @@ const COMPARISON_ENGINE_JS = `/**
     const isCurrentBest = !hasCheaperElsewhere;
     const visualUrls = buildVisualSearchUrls(product, cleanTitle, referencePrice, currentSiteName);
 
-    const months = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const baseForChart = lowestPrice || referencePrice || 0;
-    const factors = [1.08, 1.05, 1.02, 0.97, 1.01, 1.0];
-    const history = baseForChart > 0
-      ? months.map((month, idx) => ({
-          month: month,
-          price: Math.round((baseForChart * factors[idx]) / 10) * 10
-        }))
+    // Use ONLY genuine recorded price history from the backend (zero fabricated price history!)
+    const history = Array.isArray(meta.history)
+      ? meta.history.filter((h) => h && Number(h.price) > 0)
       : [];
 
     const directLiveCheckedCount = Object.keys(overrides).filter((k) => {
@@ -1660,6 +1690,7 @@ const COMPARISON_ENGINE_JS = `/**
 
     const checkedStores = [];
     const failedStores = [];
+    const unverifiedOffers = Array.isArray(meta.unverifiedOffers) ? meta.unverifiedOffers.slice() : [];
     const unavailableStores = Array.isArray(meta.unavailableStores) ? meta.unavailableStores.slice() : [];
     const seenChecked = new Set();
     const seenFailed = new Set();
@@ -1719,6 +1750,7 @@ const COMPARISON_ENGINE_JS = `/**
         url: product.url || lowestStoreUrl
       },
       stores: verifiedOffers,
+      unverifiedOffers: unverifiedOffers,
       unavailableStores: unavailableStores,
       checkedStores: checkedStores,
       failedStores: failedStores,
@@ -3148,12 +3180,21 @@ function mergeCanonicalPool(canonicalId, product, directResults, webMeta, canoni
     }
   }
 
+  const unverifiedList = canonicalBackendData && Array.isArray(canonicalBackendData.unverifiedOffers)
+    ? canonicalBackendData.unverifiedOffers.filter((u) => u && u.storeName && !offerMap.has(self.NetCheapestEngine.normalizeStoreKey(u.storeId || u.storeName)))
+    : (isFreshExisting && Array.isArray(existing.unverifiedList) ? existing.unverifiedList : []);
+  const genuineHistory = canonicalBackendData && Array.isArray(canonicalBackendData.history) && canonicalBackendData.history.length > 0
+    ? canonicalBackendData.history
+    : (isFreshExisting && Array.isArray(existing.history) ? existing.history : []);
+
   canonicalOfferCache.set(canonicalId, {
     ts: now,
     offerMap: offerMap,
     checkedSet: checkedSet,
     failedList: Array.from(failedMap.values()),
     unavailableList: Array.from(unavailableMap.values()),
+    unverifiedList: unverifiedList,
+    history: genuineHistory,
     webMeta: webMeta
   });
 
@@ -3207,7 +3248,9 @@ async function runLiveComparison(product, options) {
       matches: extraMatches.concat((projectedPool.webMeta && projectedPool.webMeta.matches) || []),
       checkedStores: Array.from(projectedPool.checkedSet),
       failedStores: projectedPool.failedList,
-      unavailableStores: projectedPool.unavailableList
+      unverifiedOffers: projectedPool.unverifiedList || [],
+      unavailableStores: projectedPool.unavailableList,
+      history: projectedPool.history || []
     });
   }
 
@@ -3342,7 +3385,9 @@ async function runLiveComparison(product, options) {
       matches: extraCanonicalMatches.concat(webMeta.matches || []),
       checkedStores: Array.from(pool.checkedSet),
       failedStores: pool.failedList,
-      unavailableStores: pool.unavailableList
+      unverifiedOffers: pool.unverifiedList || [],
+      unavailableStores: pool.unavailableList,
+      history: pool.history || []
     };
 
     const comparison = self.NetCheapestEngine.compareProductPrices(product, overrides, mergedMeta);
@@ -4044,6 +4089,7 @@ const CONTENT_JS = `/**
     modalOverlay.id = 'netcheapest-modal-overlay';
 
     const displayStores = data.stores || [];
+    const unverifiedOffers = Array.isArray(data.unverifiedOffers) ? data.unverifiedOffers : [];
     const unavailableStores = Array.isArray(data.unavailableStores) ? data.unavailableStores : [];
     const checkedStores = Array.isArray(data.checkedStores) ? data.checkedStores : displayStores.map((s) => s.storeName);
     const failedStores = Array.isArray(data.failedStores) ? data.failedStores : [];
@@ -4075,8 +4121,23 @@ const CONTENT_JS = `/**
       })
       .join('');
 
-    const unavailableHtml = unavailableStores.length > 0
-      ? '<div style="font-size:11px;font-weight:700;color:#756B84;margin:10px 0 6px;">Unavailable or unverified listings</div>' +
+    const unverifiedHtml = unverifiedOffers.length > 0
+      ? '<div style="font-size:11px;font-weight:700;color:#8A443A;margin:10px 0 6px;">Unverified listings (excluded from lowest price)</div>' +
+        unverifiedOffers
+          .map((u) => (
+            '<div class="nc-store-row nc-unavailable">' +
+              '<div style="min-width:0;padding-right:10px;">' +
+                '<div class="nc-store-name">' + escapeHtml(u.storeName) + '</div>' +
+                '<div class="nc-store-ship">' + escapeHtml((u.reason || 'Could not be verified').substring(0, 56)) + '</div>' +
+              '</div>' +
+              '<div style="font-size:11px;font-weight:700;color:#8A443A;white-space:nowrap;">Unverified</div>' +
+            '</div>'
+          ))
+          .join('')
+      : '';
+
+    const unavailableHtml = unverifiedHtml + (unavailableStores.length > 0
+      ? '<div style="font-size:11px;font-weight:700;color:#756B84;margin:10px 0 6px;">Unavailable listings</div>' +
         unavailableStores
           .map((u) => (
             '<a href="' + escapeHtml(u.url || '#') + '" target="_blank" rel="noreferrer" class="nc-store-row nc-unavailable">' +
@@ -4088,7 +4149,7 @@ const CONTENT_JS = `/**
             '</a>'
           ))
           .join('')
-      : '';
+      : '');
 
     const coverageNoteHtml = '';
 
@@ -4726,6 +4787,7 @@ const POPUP_JS = `/**
     const buyLink = document.getElementById('nc-buy-link');
     const checkedStores = Array.isArray(comp.checkedStores) ? comp.checkedStores : (comp.stores || []).map((s) => s.storeName);
     const failedStores = Array.isArray(comp.failedStores) ? comp.failedStores : [];
+    const unverifiedOffers = Array.isArray(comp.unverifiedOffers) ? comp.unverifiedOffers : [];
     const unavailableStores = Array.isArray(comp.unavailableStores) ? comp.unavailableStores : [];
     const hasCompletedMultiStoreCheck = !isScanning && Boolean(comp.webSearchSuccess) && checkedStores.length >= 2;
 
@@ -4812,8 +4874,23 @@ const POPUP_JS = `/**
       })
       .join('');
 
+    const unverifiedHtml = unverifiedOffers.length > 0
+      ? '<div style="font-size:10.5px;font-weight:700;color:#8A443A;margin:6px 2px 2px;">Unverified listings (excluded from lowest price)</div>' +
+        unverifiedOffers
+          .map((u) => (
+            '<div class="nc-store-item unavailable">' +
+              '<div style="min-width:0;">' +
+                '<div class="nc-store-name">' + escapeHtml(u.storeName) + '<span class="nc-rel-chip unavailable">Unverified</span></div>' +
+                '<div class="nc-store-meta">' + escapeHtml((u.reason || 'Could not be independently verified').substring(0, 52)) + '</div>' +
+              '</div>' +
+              '<div class="nc-store-price" style="font-size:11px;color:#8A443A;">—</div>' +
+            '</div>'
+          ))
+          .join('')
+      : '';
+
     const unavailableHtml = unavailableStores.length > 0
-      ? '<div style="font-size:10.5px;font-weight:700;color:#756B84;margin:6px 2px 2px;">Unavailable or unverified listings</div>' +
+      ? '<div style="font-size:10.5px;font-weight:700;color:#756B84;margin:6px 2px 2px;">Unavailable listings</div>' +
         unavailableStores
           .map((u) => (
             '<a class="nc-store-item unavailable" href="' + escapeHtml(u.url || '#') + '" target="_blank" rel="noreferrer">' +
@@ -4827,7 +4904,7 @@ const POPUP_JS = `/**
           .join('')
       : '';
 
-    list.innerHTML = listHeader + verifiedRowsHtml + unavailableHtml;
+    list.innerHTML = listHeader + verifiedRowsHtml + unverifiedHtml + unavailableHtml;
 
     renderHistoryChart(comp);
     updateSelectedAlertSection(comp);
@@ -4838,8 +4915,11 @@ const POPUP_JS = `/**
     document.getElementById('nc-low-val').textContent = fmt(comp.allTimeLow);
     document.getElementById('nc-high-val').textContent = fmt(comp.allTimeHigh);
 
-    if (!comp.history || !comp.history.length) {
-      box.innerHTML = '<p style="font-size:11px;color:#756B84;">No price history available yet.</p>';
+    if (!comp.history || comp.history.length < 2) {
+      const count = comp.history ? comp.history.length : 0;
+      box.innerHTML = count === 1
+        ? '<p style="font-size:11px;color:#5D536B;">1 genuine price snapshot recorded (' + fmt(comp.history[0].price) + '). Trend curve appears automatically once 2+ verified checks are recorded.</p>'
+        : '<p style="font-size:11px;color:#756B84;">Genuine price history builds automatically across verified checks.</p>';
       return;
     }
 

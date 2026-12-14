@@ -6,6 +6,16 @@ import {
   embedTextBatchWithTransformers,
   embedTextWithTransformers,
 } from './transformersEngine.js';
+import {
+  extractMatchTokens,
+  extractStructuredAttributes,
+  foldDoubleLetters,
+  hasConflictingColor,
+  hasConflictingSpecs,
+  isSignificantModelNumber,
+  scoreCanonicalProductMatch,
+  tokensFuzzyMatch,
+} from '../engine/canonicalProduct.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,27 +23,14 @@ const DATA_DIR = path.resolve(__dirname, '../../data');
 
 const MIN_HISTORY_POINTS_FOR_FORECAST = 5;
 
-const STOPWORDS = new Set([
-  'for', 'with', 'and', 'the', 'from', 'men', 'women', 'unisex', 'pack',
-  'online', 'india', 'new', 'original', 'latest', 'black', 'white', 'blue',
-  'grey', 'gray', 'pink', 'navy', 'silver', 'gold', 'brown', 'green', 'red',
-]);
-
-const DISTINCT_LINE_TOKENS = new Set([
-  'pro', 'plus', 'ultra', 'max', 'mini', 'lite', 'se', 'fe', 'dunk', 'blazer',
-  'pegasus', 'court', 'revolution', 'downshifter', 'samba', 'superstar',
-  'ultraboost', 'palermo', 'smashic', 'caven', 'unicorn', 'elephant', 'teddy',
-  'bear', 'airwrap', 'technic', 'vintage', 'raga', 'thinkpad', 'pavilion',
-]);
-
 const RF_FEATURE_NAMES = [
   'sbert_cosine_similarity',
   'brand_exact_match',
-  'token_jaccard_overlap',
+  'canonical_token_jaccard',
+  'canonical_match_score',
   'numeric_spec_match_ratio',
-  'distinct_line_conflict',
+  'structured_attr_conflict',
   'price_ratio_closeness',
-  'title_length_ratio',
 ];
 
 const XGB_FEATURE_NAMES = [
@@ -151,32 +148,45 @@ export function cosineSimilarity(vecA, vecB) {
   return Math.max(-1, Math.min(1, dot / denom));
 }
 
-function normalizeTokens(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/(\d+(?:\.\d+)?)\s+(gb|tb|ml|gm|g|kg|mm|cm|mah|w)\b/gi, '$1$2')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
-}
-
 function buildPairFeatureVector(titleA, titleB, sbertSim, brandA = '', brandB = '', priceA = 0, priceB = 0) {
-  const toksA = normalizeTokens(titleA);
-  const toksB = normalizeTokens(titleB);
-  const setA = new Set(toksA);
-  const setB = new Set(toksB);
+  const toksA = extractMatchTokens(titleA, { stripFluff: true });
+  const toksB = extractMatchTokens(titleB, { stripFluff: true });
+  const foldedA = new Set(toksA.map(foldDoubleLetters));
+  const foldedB = new Set(toksB.map(foldDoubleLetters));
 
-  const ba = (brandA || toksA[0] || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const bb = (brandB || toksB[0] || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const brandMatch = ba && bb && (ba === bb || ba.includes(bb) || bb.includes(ba)) ? 1 : 0;
+  const ba = foldDoubleLetters((brandA || toksA[0] || '').toLowerCase().replace(/[^a-z0-9]+/g, ''));
+  const bb = foldDoubleLetters((brandB || toksB[0] || '').toLowerCase().replace(/[^a-z0-9]+/g, ''));
+  const brandMatch =
+    ba && bb && (ba === bb || ba.includes(bb) || bb.includes(ba) || tokensFuzzyMatch(ba, bb)) ? 1 : 0;
 
   let inter = 0;
-  for (const t of setA) if (setB.has(t)) inter += 1;
-  const unionLen = setA.size + setB.size - inter;
+  for (const t of foldedA) {
+    if (foldedB.has(t) || [...foldedB].some((b) => tokensFuzzyMatch(t, b))) inter += 1;
+  }
+  const unionLen = foldedA.size + foldedB.size - inter;
   const jaccard = unionLen > 0 ? inter / unionLen : 0;
 
-  const numA = new Set([...setA].filter((t) => /\d/.test(t)));
-  const numB = new Set([...setB].filter((t) => /\d/.test(t)));
+  const canonicalScore = scoreCanonicalProductMatch(titleA, titleB, { brandHint: brandA || brandB });
+
+  const isMandatoryModelNum = (t) =>
+    /\d/.test(t) &&
+    !/^(1|2|3|4|5)g$/i.test(t) &&
+    !/^\d+(?:gb|tb)$/i.test(t) &&
+    !/^\d+(?:\.\d+)?(?:ml|g|gm|gms|kg|l|ltr|oz|pack|pcs|pc|units?|cm|mm|m|inch|inches|in|ft|w|watt|watts|mah|hz|hrs?|hours?|mins?|min)$/i.test(t) &&
+    !/^spf\d+$/i.test(t) &&
+    (!/^\d{1,2}$/.test(t) || isSignificantModelNumber(t));
+
+  const extractSpecNums = (toks) =>
+    new Set(
+      toks.filter(
+        (t) =>
+          /\d/.test(t) &&
+          !/^(1|2|3|4|5)g$/i.test(t) &&
+          (!/^\d{1,2}$/.test(t) || isSignificantModelNumber(t))
+      )
+    );
+  const numA = extractSpecNums(toksA);
+  const numB = extractSpecNums(toksB);
   let numRatio = 1;
   if (numA.size || numB.size) {
     let nInter = 0;
@@ -185,18 +195,25 @@ function buildPairFeatureVector(titleA, titleB, sbertSim, brandA = '', brandB = 
     numRatio = nUnion > 0 ? nInter / nUnion : 0;
   }
 
-  const linesA = [...setA].filter((t) => DISTINCT_LINE_TOKENS.has(t)).sort().join(',');
-  const linesB = [...setB].filter((t) => DISTINCT_LINE_TOKENS.has(t)).sort().join(',');
-  const lineConflict = linesA !== linesB ? 1 : 0;
+  const modelNumsA = toksA.filter(isMandatoryModelNum);
+  const modelNumsB = toksB.filter(isMandatoryModelNum);
+  const compactA = toksA.join('');
+  const compactB = toksB.join('');
+  const hasModelNumMismatch =
+    (modelNumsA.length > 0 &&
+      modelNumsA.some((m) => (/^\d{1,2}$/.test(m) ? !toksB.includes(m) : !toksB.includes(m) && !compactB.includes(m)))) ||
+    (modelNumsB.length > 0 &&
+      modelNumsB.some((m) => (/^\d{1,2}$/.test(m) ? !toksA.includes(m) : !toksA.includes(m) && !compactA.includes(m))));
+
+  const attrsA = extractStructuredAttributes(titleA);
+  const attrsB = extractStructuredAttributes(titleB);
+  const structuredConflict =
+    hasConflictingSpecs(attrsA, attrsB) || hasConflictingColor(titleA, titleB) || hasModelNumMismatch ? 1 : 0;
 
   const priceRatio =
     priceA > 0 && priceB > 0 ? Math.min(priceA, priceB) / Math.max(priceA, priceB) : 0.85;
 
-  const lenA = Math.max(1, toksA.length);
-  const lenB = Math.max(1, toksB.length);
-  const lengthRatio = Math.min(lenA, lenB) / Math.max(lenA, lenB);
-
-  return [sbertSim, brandMatch, jaccard, numRatio, lineConflict, priceRatio, lengthRatio];
+  return [sbertSim, brandMatch, jaccard, canonicalScore, numRatio, structuredConflict, priceRatio];
 }
 
 function mulberry32(seed) {
@@ -225,7 +242,7 @@ function buildCartTree(X, y, depth, maxDepth, rng, featureGains) {
   const prob = n > 0 ? pos / n : 0.5;
 
   if (depth >= maxDepth || n < 5 || pos === 0 || pos === n) {
-    return { leaf: true, prob };
+    return { leaf: true, value: prob, prob, cover: n };
   }
 
   const numFeatures = X[0].length;
@@ -277,7 +294,7 @@ function buildCartTree(X, y, depth, maxDepth, rng, featureGains) {
   }
 
   if (bestFeat === -1 || !bestLeftIdx || !bestRightIdx) {
-    return { leaf: true, prob };
+    return { leaf: true, value: prob, prob, cover: n };
   }
 
   featureGains[bestFeat] += bestGain * n;
@@ -286,6 +303,7 @@ function buildCartTree(X, y, depth, maxDepth, rng, featureGains) {
     leaf: false,
     feature: bestFeat,
     threshold: bestThresh,
+    cover: n,
     left: buildCartTree(
       bestLeftIdx.map((i) => X[i]),
       bestLeftIdx.map((i) => y[i]),
@@ -310,7 +328,144 @@ function predictTree(tree, row) {
   while (!node.leaf) {
     node = row[node.feature] <= node.threshold ? node.left : node.right;
   }
-  return node.prob;
+  return node.value;
+}
+
+function expectedTreeValue(node) {
+  if (node.leaf) return node.value;
+  const total = Math.max(1, node.cover || (node.left.cover + node.right.cover));
+  return (
+    (node.left.cover / total) * expectedTreeValue(node.left) +
+    (node.right.cover / total) * expectedTreeValue(node.right)
+  );
+}
+
+/**
+ * Exact TreeSHAP (Lundberg et al., Nature Machine Intelligence 2020 — Algorithm 2).
+ * Guarantees local accuracy: expectedValue + sum(phi_i) === f(x).
+ */
+function extendPath(pathArr, pz, po, pi) {
+  const next = pathArr.map((el) => ({ ...el }));
+  const depth = next.length;
+  next.push({ d: pi, z: pz, o: po, w: depth === 0 ? 1 : 0 });
+  for (let i = depth - 1; i >= 0; i -= 1) {
+    next[i + 1].w += (po * next[i].w * (i + 1)) / (depth + 1);
+    next[i].w = (pz * next[i].w * (depth - i)) / (depth + 1);
+  }
+  return next;
+}
+
+function unwindPath(pathArr, idx) {
+  const depth = pathArr.length - 1;
+  const next = pathArr.slice(0, depth).map((el) => ({ ...el }));
+  const n = pathArr[depth].w;
+  const po = pathArr[idx].o;
+  const pz = pathArr[idx].z;
+  let running = n;
+
+  if (po !== 0) {
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      const t = next[i].w;
+      next[i].w = (running * (depth + 1)) / ((i + 1) * po);
+      running = t - (next[i].w * pz * (depth - i)) / (depth + 1);
+    }
+  } else {
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      next[i].w = (next[i].w * (depth + 1)) / (pz * (depth - i));
+    }
+  }
+
+  for (let i = idx; i < depth; i += 1) {
+    next[i].d = pathArr[i + 1].d;
+    next[i].z = pathArr[i + 1].z;
+    next[i].o = pathArr[i + 1].o;
+  }
+  return next;
+}
+
+function unwoundPathSum(pathArr, idx) {
+  const depth = pathArr.length - 1;
+  const po = pathArr[idx].o;
+  const pz = pathArr[idx].z;
+  let total = 0;
+  let running = pathArr[depth].w;
+
+  if (po !== 0) {
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      const tmp = (running * (depth + 1)) / ((i + 1) * po);
+      total += tmp;
+      running = pathArr[i].w - (tmp * pz * (depth - i)) / (depth + 1);
+    }
+  } else {
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      total += (pathArr[i].w * (depth + 1)) / (pz * (depth - i));
+    }
+  }
+  return total;
+}
+
+function treeShapRecurse(node, x, pathArr, pz, po, pi, phi) {
+  const nextPath = extendPath(pathArr, pz, po, pi);
+  if (node.leaf) {
+    for (let i = 1; i < nextPath.length; i += 1) {
+      const w = unwoundPathSum(nextPath, i);
+      phi[nextPath[i].d] += w * (nextPath[i].o - nextPath[i].z) * node.value;
+    }
+    return;
+  }
+
+  const hot = x[node.feature] <= node.threshold ? node.left : node.right;
+  const cold = hot === node.left ? node.right : node.left;
+
+  let iz = 1;
+  let io = 1;
+  let reducedPath = nextPath;
+  const existingIdx = nextPath.findIndex((el) => el.d === node.feature);
+  if (existingIdx !== -1) {
+    iz = nextPath[existingIdx].z;
+    io = nextPath[existingIdx].o;
+    reducedPath = unwindPath(nextPath, existingIdx);
+  }
+
+  const totalCover = Math.max(1, node.cover || (hot.cover + cold.cover));
+  treeShapRecurse(hot, x, reducedPath, (iz * hot.cover) / totalCover, io, node.feature, phi);
+  treeShapRecurse(cold, x, reducedPath, (iz * cold.cover) / totalCover, 0, node.feature, phi);
+}
+
+function computeExactTreeShapSingle(tree, x, numFeatures) {
+  const phi = new Array(numFeatures).fill(0);
+  treeShapRecurse(tree, x, [], 1, 1, -1, phi);
+  return phi;
+}
+
+function computeExactTreeShapForest(forest, x) {
+  const numFeatures = forest.featureMeans.length;
+  const phiSum = new Array(numFeatures).fill(0);
+  let baseSum = 0;
+  for (const tree of forest.trees) {
+    const phi = computeExactTreeShapSingle(tree, x, numFeatures);
+    baseSum += expectedTreeValue(tree);
+    for (let i = 0; i < numFeatures; i += 1) phiSum[i] += phi[i];
+  }
+  const n = Math.max(1, forest.trees.length);
+  return {
+    baseValue: baseSum / n,
+    phi: phiSum.map((v) => v / n),
+  };
+}
+
+function computeExactTreeShapBoosted(model, x) {
+  const numFeatures = model.featureMeans.length;
+  const phiSum = new Array(numFeatures).fill(0);
+  let baseValue = model.basePrediction;
+  for (const tree of model.trees) {
+    const phi = computeExactTreeShapSingle(tree, x, numFeatures);
+    baseValue += model.learningRate * expectedTreeValue(tree);
+    for (let i = 0; i < numFeatures; i += 1) {
+      phiSum[i] += model.learningRate * phi[i];
+    }
+  }
+  return { baseValue, phi: phiSum };
 }
 
 function trainRandomForest(X, y, nTrees = 65, maxDepth = 6, seed = 42) {
@@ -350,7 +505,7 @@ function buildRegTree(X, residuals, depth, maxDepth, featureGains) {
   const n = residuals.length;
   const mean = n > 0 ? residuals.reduce((a, b) => a + b, 0) / n : 0;
   if (depth >= maxDepth || n < 6) {
-    return { leaf: true, value: mean };
+    return { leaf: true, value: mean, cover: n };
   }
 
   const baseVar = residuals.reduce((s, r) => s + (r - mean) ** 2, 0);
@@ -397,7 +552,7 @@ function buildRegTree(X, residuals, depth, maxDepth, featureGains) {
   }
 
   if (bestFeat === -1 || !bestLeft || !bestRight) {
-    return { leaf: true, value: mean };
+    return { leaf: true, value: mean, cover: n };
   }
 
   featureGains[bestFeat] += bestReduction;
@@ -406,6 +561,7 @@ function buildRegTree(X, residuals, depth, maxDepth, featureGains) {
     leaf: false,
     feature: bestFeat,
     threshold: bestThresh,
+    cover: n,
     left: buildRegTree(
       bestLeft.map((i) => X[i]),
       bestLeft.map((i) => residuals[i]),
@@ -463,7 +619,38 @@ function predictBoosted(model, row) {
   return val;
 }
 
+function computeBinaryMetrics(probsOrPreds, labels, threshold = 0.5) {
+  let tp = 0;
+  let fp = 0;
+  let fn = 0;
+  let tn = 0;
+  for (let i = 0; i < labels.length; i += 1) {
+    const pred = probsOrPreds[i] >= threshold ? 1 : 0;
+    const actual = labels[i];
+    if (pred === 1 && actual === 1) tp += 1;
+    else if (pred === 1 && actual === 0) fp += 1;
+    else if (pred === 0 && actual === 1) fn += 1;
+    else tn += 1;
+  }
+  const accuracy = (tp + tn) / Math.max(1, tp + tn + fp + fn);
+  const precision = tp / Math.max(1, tp + fp);
+  const recall = tp / Math.max(1, tp + fn);
+  const f1Score = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+  return {
+    accuracy: Number(accuracy.toFixed(4)),
+    precision: Number(precision.toFixed(4)),
+    recall: Number(recall.toFixed(4)),
+    f1Score: Number(f1Score.toFixed(4)),
+    confusionMatrix: { tn, fp, fn, tp },
+  };
+}
+
 let cachedEnginePromise = null;
+let cachedValidatedThreshold = 0.5;
+
+export function getValidatedRfThreshold() {
+  return cachedValidatedThreshold;
+}
 
 async function ensureEngine() {
   if (!cachedEnginePromise) {
@@ -475,8 +662,18 @@ async function ensureEngine() {
   return cachedEnginePromise;
 }
 
+export async function warmUpLocalMlEngine() {
+  const engine = await ensureEngine();
+  return {
+    rfTrained: Boolean(engine?.rfModel),
+    xgbTrained: Boolean(engine?.xgbModel),
+    validatedRfThreshold: engine.validatedThreshold,
+    usedTransformersSbert: engine.usedTransformersSbert,
+  };
+}
+
 async function buildEngineAsync() {
-  // 1. Train & Evaluate Random Forest Classifier on real Indian retail pairs CSV using real Transformers.js SBERT embeddings
+  // 1. Load & evaluate Random Forest Classifier on curated Indian retail benchmark pairs using real Transformers.js SBERT embeddings
   const pairsRows = loadCsv(path.join(DATA_DIR, 'indian_retail_pairs.csv'));
   const titlesA = pairsRows.map((r) => r.title_a);
   const titlesB = pairsRows.map((r) => r.title_b);
@@ -517,7 +714,6 @@ async function buildEngineAsync() {
     allY.push(Number(row.is_match) === 1 ? 1 : 0);
   });
 
-  // Stratified 75/25 split
   const posIdx = [];
   const negIdx = [];
   allY.forEach((lbl, idx) => (lbl === 1 ? posIdx : negIdx).push(idx));
@@ -534,9 +730,57 @@ async function buildEngineAsync() {
   const shufPos = shuffle(posIdx);
   const shufNeg = shuffle(negIdx);
 
+  // Stratified 5-fold Cross-Validation for leakage-free threshold selection & generalization estimate
+  const kFolds = 5;
+  const foldBuckets = Array.from({ length: kFolds }, () => []);
+  shufPos.forEach((idx, i) => foldBuckets[i % kFolds].push(idx));
+  shufNeg.forEach((idx, i) => foldBuckets[i % kFolds].push(idx));
+
+  const oofProbs = new Array(allY.length).fill(0);
+  for (let fold = 0; fold < kFolds; fold += 1) {
+    const valSet = new Set(foldBuckets[fold]);
+    const fTrainX = [];
+    const fTrainY = [];
+    for (let i = 0; i < allX.length; i += 1) {
+      if (!valSet.has(i)) {
+        fTrainX.push(allX[i]);
+        fTrainY.push(allY[i]);
+      }
+    }
+    const foldModel = trainRandomForest(fTrainX, fTrainY, 45, 6, 100 + fold);
+    for (const idx of foldBuckets[fold]) {
+      oofProbs[idx] = predictForestProb(foldModel, allX[idx]);
+    }
+  }
+
+  const candidateThresholds = [0.40, 0.45, 0.50, 0.55, 0.60, 0.65];
+  const thresholdSweep = candidateThresholds.map((th) => ({
+    threshold: th,
+    ...computeBinaryMetrics(oofProbs, allY, th),
+  }));
+
+  // Choose threshold maximizing CV F1, preferring higher precision on ties
+  let bestThresholdEntry = thresholdSweep[0];
+  for (const entry of thresholdSweep) {
+    if (
+      entry.f1Score > bestThresholdEntry.f1Score ||
+      (entry.f1Score === bestThresholdEntry.f1Score && entry.precision > bestThresholdEntry.precision)
+    ) {
+      bestThresholdEntry = entry;
+    }
+  }
+  const validatedThreshold = bestThresholdEntry.threshold;
+  cachedValidatedThreshold = validatedThreshold;
+  const crossValidationMetrics = {
+    folds: kFolds,
+    selectedThreshold: validatedThreshold,
+    ...computeBinaryMetrics(oofProbs, allY, validatedThreshold),
+    thresholdSweep,
+  };
+
+  // Stratified 75/25 hold-out split
   const posTestCount = Math.max(1, Math.round(shufPos.length * 0.25));
   const negTestCount = Math.max(1, Math.round(shufNeg.length * 0.25));
-
   const testIndices = [...shufPos.slice(0, posTestCount), ...shufNeg.slice(0, negTestCount)];
   const trainIndices = [...shufPos.slice(posTestCount), ...shufNeg.slice(negTestCount)];
 
@@ -546,31 +790,40 @@ async function buildEngineAsync() {
   const yTest = testIndices.map((i) => allY[i]);
 
   const rfModel = trainRandomForest(XTrain, yTrain, 65, 6, 42);
+  const holdoutProbs = XTest.map((row) => predictForestProb(rfModel, row));
+  const holdoutMetrics = computeBinaryMetrics(holdoutProbs, yTest, validatedThreshold);
 
-  let tp = 0;
-  let fp = 0;
-  let fn = 0;
-  let tn = 0;
-  for (let i = 0; i < XTest.length; i += 1) {
-    const pred = predictForestProb(rfModel, XTest[i]) >= 0.5 ? 1 : 0;
-    const actual = yTest[i];
-    if (pred === 1 && actual === 1) tp += 1;
-    else if (pred === 1 && actual === 0) fp += 1;
-    else if (pred === 0 && actual === 1) fn += 1;
-    else tn += 1;
-  }
+  // Traditional non-ML baselines evaluated on the EXACT SAME 75/25 hold-out test split
+  const normPlain = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const exactTitlePreds = testIndices.map((idx) =>
+    normPlain(pairsRows[idx].title_a) === normPlain(pairsRows[idx].title_b) ? 1 : 0
+  );
+  const rawJaccardPreds = testIndices.map((idx) => {
+    const a = new Set(normPlain(pairsRows[idx].title_a).split(' ').filter((w) => w.length >= 2));
+    const b = new Set(normPlain(pairsRows[idx].title_b).split(' ').filter((w) => w.length >= 2));
+    let inter = 0;
+    for (const t of a) if (b.has(t)) inter += 1;
+    const j = a.size + b.size - inter > 0 ? inter / (a.size + b.size - inter) : 0;
+    return j >= 0.5 ? 1 : 0;
+  });
 
-  const accuracy = (tp + tn) / Math.max(1, tp + tn + fp + fn);
-  const precision = tp / Math.max(1, tp + fp);
-  const recall = tp / Math.max(1, tp + fn);
-  const f1Score = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+  const traditionalBaselines = {
+    evaluatedOnHoldoutSamples: testIndices.length,
+    exactNormalizedTitle: computeBinaryMetrics(exactTitlePreds, yTest, 0.5),
+    rawTokenJaccard050: computeBinaryMetrics(rawJaccardPreds, yTest, 0.5),
+  };
 
   const rfFeatureImportance = RF_FEATURE_NAMES.map((name, idx) => ({
     feature: name,
     importance: Number(rfModel.featureImportances[idx].toFixed(4)),
   })).sort((a, b) => b.importance - a.importance);
 
-  // 2. Train & Evaluate Gradient-Boosted Regressor on real Indian price series CSV
+  // 2. Train & Evaluate Gradient-Boosted Regressor using leakage-free per-product chronological 75/25 split
   const seriesRows = loadCsv(path.join(DATA_DIR, 'indian_price_series.csv'));
   const byProduct = new Map();
   for (const r of seriesRows) {
@@ -583,12 +836,17 @@ async function buildEngineAsync() {
     });
   }
 
-  const regX = [];
-  const regY = [];
-  const regBases = [];
+  const regTrainX = [];
+  const regTrainY = [];
+  const regTestX = [];
+  const regTestY = [];
+  const regTestBases = [];
 
   for (const list of byProduct.values()) {
     list.sort((a, b) => a.date.localeCompare(b.date));
+    const prodX = [];
+    const prodY = [];
+    const prodBases = [];
     for (let i = 4; i < list.length; i += 1) {
       const base = list[i - 1].price;
       if (base <= 0) continue;
@@ -597,7 +855,7 @@ async function buildEngineAsync() {
       const stdWin = Math.sqrt(win.reduce((s, p) => s + (p - meanWin) ** 2, 0) / win.length);
       const pctChg = (list[i - 1].price - list[i - 2].price) / Math.max(1, list[i - 2].price);
       const m = list[i].month;
-      regX.push([
+      prodX.push([
         1.0,
         list[i - 2].price / base,
         list[i - 3].price / base,
@@ -608,22 +866,27 @@ async function buildEngineAsync() {
         Math.cos((2 * Math.PI * m) / 12),
         list[i].fest,
       ]);
-      regY.push(list[i].price / base);
-      regBases.push(base);
+      prodY.push(list[i].price / base);
+      prodBases.push(base);
+    }
+    const splitIdx = Math.max(1, Math.floor(prodX.length * 0.75));
+    for (let i = 0; i < prodX.length; i += 1) {
+      if (i < splitIdx) {
+        regTrainX.push(prodX[i]);
+        regTrainY.push(prodY[i]);
+      } else {
+        regTestX.push(prodX[i]);
+        regTestY.push(prodY[i]);
+        regTestBases.push(prodBases[i]);
+      }
     }
   }
-
-  const regSplit = Math.floor(regX.length * 0.75);
-  const regTrainX = regX.slice(0, regSplit);
-  const regTrainY = regY.slice(0, regSplit);
-  const regTestX = regX.slice(regSplit);
-  const regTestY = regY.slice(regSplit);
-  const regTestBases = regBases.slice(regSplit);
 
   const xgbModel = trainBoostedRegressor(regTrainX, regTrainY, 55, 0.08, 3);
 
   let absErrSum = 0;
   let sqErrSum = 0;
+  let apeSum = 0;
   const trueInr = [];
   for (let i = 0; i < regTestX.length; i += 1) {
     const predRatio = predictBoosted(xgbModel, regTestX[i]);
@@ -632,10 +895,12 @@ async function buildEngineAsync() {
     trueInr.push(yTrue);
     absErrSum += Math.abs(yTrue - yPred);
     sqErrSum += (yTrue - yPred) ** 2;
+    apeSum += Math.abs(yTrue - yPred) / Math.max(1, yTrue);
   }
   const nRegTest = Math.max(1, regTestX.length);
   const maeInr = absErrSum / nRegTest;
   const rmseInr = Math.sqrt(sqErrSum / nRegTest);
+  const mapePct = (apeSum / nRegTest) * 100;
   const yMean = trueInr.reduce((a, b) => a + b, 0) / nRegTest;
   const ssTot = trueInr.reduce((s, v) => s + (v - yMean) ** 2, 0) || 1;
   const r2Score = 1 - sqErrSum / ssTot;
@@ -650,29 +915,52 @@ async function buildEngineAsync() {
   return {
     rfModel,
     xgbModel,
+    validatedThreshold,
     usedTransformersSbert,
     evaluation: {
       runtimeSource,
+      shapMethod: 'exact_treeshap',
       modelSuite: usedTransformersSbert
-        ? `Transformers.js (${SBERT_MODEL_ID} + CLIP ViT-B/32) + Random Forest + Boosted Price Regressor + SHAP`
-        : 'Random Forest Classifier + Boosted Price Regressor + Marginal SHAP (Local Node Runtime)',
+        ? `Transformers.js (${SBERT_MODEL_ID} + CLIP ViT-B/32) + Random Forest + Gradient-Boosted Regressor + Exact TreeSHAP`
+        : 'Random Forest Classifier + Gradient-Boosted Regressor + Exact TreeSHAP (Local Node Runtime)',
+      datasetMetadata: {
+        productMatchingPairs: {
+          file: 'data/indian_retail_pairs.csv',
+          provenance: 'curated_project_benchmark',
+          description: 'Curated benchmark of Indian marketplace product title pairs (matches & hard near-miss variants) authored for offline training and validation.',
+          totalPairs: pairsRows.length,
+          positiveMatches: posIdx.length,
+          negativeNonMatches: negIdx.length,
+          classBalancePositivePct: Number(((posIdx.length / Math.max(1, pairsRows.length)) * 100).toFixed(2)),
+        },
+        priceSeries: {
+          file: 'data/indian_price_series.csv',
+          provenance: 'curated_project_benchmark',
+          description: 'Curated historical INR price series across 6 flagship Indian retail SKUs; live user forecasts strictly require >= 5 genuine PostgreSQL price snapshots.',
+          totalRows: seriesRows.length,
+          distinctProducts: byProduct.size,
+          windowedSamples: regTrainX.length + regTestX.length,
+          splitStrategy: 'per_product_chronological_75_25',
+        },
+      },
       randomForest: {
         datasetSamples: pairsRows.length,
         trainSamples: XTrain.length,
         testSamples: XTest.length,
-        accuracy: Number(accuracy.toFixed(4)),
-        precision: Number(precision.toFixed(4)),
-        recall: Number(recall.toFixed(4)),
-        f1Score: Number(f1Score.toFixed(4)),
-        confusionMatrix: { tn, fp, fn, tp },
+        validatedThreshold,
+        ...holdoutMetrics,
+        crossValidation5Fold: crossValidationMetrics,
+        traditionalBaselines,
         featureImportance: rfFeatureImportance,
       },
       xgboost: {
-        datasetSamples: regX.length,
+        datasetSamples: regTrainX.length + regTestX.length,
         trainSamples: regTrainX.length,
         testSamples: regTestX.length,
+        splitStrategy: 'per_product_chronological_75_25',
         maeInr: Number(maeInr.toFixed(2)),
         rmseInr: Number(rmseInr.toFixed(2)),
+        mapePct: Number(mapePct.toFixed(2)),
         r2Score: Number(r2Score.toFixed(4)),
         minHistoryRequired: MIN_HISTORY_POINTS_FOR_FORECAST,
         featureImportance: xgbFeatureImportance,
@@ -695,7 +983,7 @@ export async function localMatchWithShap({
   priceB = 0,
 }) {
   const engine = await ensureEngine();
-  const { rfModel, usedTransformersSbert } = engine;
+  const { rfModel, validatedThreshold, usedTransformersSbert } = engine;
 
   let semanticSim = 0;
   let sbertUsedNow = false;
@@ -730,12 +1018,12 @@ export async function localMatchWithShap({
     priceB
   );
   const fullProb = predictForestProb(rfModel, vector);
+  const { baseValue, phi } = computeExactTreeShapForest(rfModel, vector);
+  const reconstructed = baseValue + phi.reduce((a, b) => a + b, 0);
+  const localAccuracyError = Number(Math.abs(fullProb - reconstructed).toFixed(6));
 
   const contributions = RF_FEATURE_NAMES.map((name, idx) => {
-    const baselineVec = [...vector];
-    baselineVec[idx] = rfModel.featureMeans[idx];
-    const withoutFeatProb = predictForestProb(rfModel, baselineVec);
-    const shapVal = Number((fullProb - withoutFeatProb).toFixed(4));
+    const shapVal = Number(phi[idx].toFixed(4));
     return {
       feature: name,
       value: Number(vector[idx].toFixed(4)),
@@ -744,15 +1032,25 @@ export async function localMatchWithShap({
     };
   }).sort((a, b) => Math.abs(b.shapValue) - Math.abs(a.shapValue));
 
+  // Hard structured attribute / model-generation conflict guard in addition to validated RF threshold
+  const hasAttrConflict = vector[5] === 1;
+  const isMatch = !hasAttrConflict && fullProb >= validatedThreshold;
+
   return {
-    isMatch: fullProb >= 0.5,
+    isMatch,
     confidence: Number(fullProb.toFixed(4)),
+    thresholdUsed: validatedThreshold,
     sbertSimilarity: Number(semanticSim.toFixed(4)),
+    canonicalMatchScore: Number(vector[3].toFixed(4)),
+    structuredAttributeConflict: hasAttrConflict,
+    shapMethod: 'exact_treeshap',
+    shapBaseValue: Number(baseValue.toFixed(4)),
+    shapLocalAccuracyError: localAccuracyError,
     shapContributions: contributions,
     runtimeSource: sbertUsedNow ? 'transformers-js-node' : 'node-ml-engine',
     modelName: sbertUsedNow
-      ? `Transformers.js SBERT (${SBERT_MODEL_ID}) + RandomForestClassifier + SHAP`
-      : 'RandomForestClassifier (Trained on Indian Retail Dataset) + SHAP',
+      ? `Transformers.js SBERT (${SBERT_MODEL_ID}) + RandomForestClassifier + Exact TreeSHAP`
+      : 'RandomForestClassifier (Trained on Indian Retail Benchmark) + Exact TreeSHAP',
   };
 }
 
@@ -814,11 +1112,10 @@ export async function localPredictPriceWithShap(historyPrices = [], targetMonth 
     reason = `Current price (₹${Math.round(basePrice).toLocaleString('en-IN')}) is near the bottom of ${valid.length} genuine snapshots; next forecast is ₹${predictedPrice.toLocaleString('en-IN')}.`;
   }
 
+  const { baseValue, phi } = computeExactTreeShapBoosted(xgbModel, feat);
+  const shapBasePriceInr = Number((baseValue * basePrice).toFixed(2));
   const contributions = XGB_FEATURE_NAMES.map((name, idx) => {
-    const baseline = [...feat];
-    baseline[idx] = xgbModel.featureMeans[idx];
-    const withoutFeat = predictBoosted(xgbModel, baseline);
-    const inrImpact = Number(((rawRatio - withoutFeat) * basePrice).toFixed(2));
+    const inrImpact = Number((phi[idx] * basePrice).toFixed(2));
     return {
       feature: name,
       value: Number(feat[idx].toFixed(4)),
@@ -840,8 +1137,10 @@ export async function localPredictPriceWithShap(historyPrices = [], targetMonth 
     recommendation,
     headline,
     reason,
+    shapMethod: 'exact_treeshap',
+    shapBasePriceInr,
     shapContributions: contributions,
     runtimeSource: usedTransformersSbert ? 'transformers-js-node' : 'node-ml-engine',
-    modelName: 'Gradient-Boosted Price Regressor (Trained on Indian Price Series) + SHAP',
+    modelName: 'Gradient-Boosted Price Regressor (Trained on Indian Price Series) + Exact TreeSHAP',
   };
 }

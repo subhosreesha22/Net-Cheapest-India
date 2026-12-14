@@ -22,7 +22,8 @@ export const MATCH_STOPWORDS = new Set([
   'cm', 'mm', 'pcs', 'piece', 'pieces', 'size', 'color', 'colour', 'label', 'brand',
   'collection', 'style', 'stylish', 'trendy', 'fashion', 'fashionable', 'designer',
   'fancy', 'luxury', 'elegant', 'classy', 'beautiful', 'gorgeous', 'modern',
-  'casual', 'formal', 'festive', 'party', 'partywear', 'wedding', 'bridal', 'evening',
+  'casual', 'casuals', 'formal', 'festive', 'party', 'partywear', 'wedding', 'bridal', 'evening',
+  'adult', 'adults',
   'daily', 'everyday', 'office', 'college', 'travel', 'regular', 'wear', 'occasion',
   'hand', 'shoulder', 'crossbody', 'chain', 'strap', 'straps', 'detachable',
   'adjustable', 'removable', 'convertible', 'spacious', 'compact', 'flap', 'zip',
@@ -312,16 +313,30 @@ export function extractStructuredAttributes(rawTitle) {
     spf = `spf${spfMatch[1]}`;
   }
 
-  // Storage capacity (e.g. 128 GB -> 128gb)
+  // Storage capacity (e.g. 128 GB -> 128gb) & RAM (e.g. 8 GB RAM -> 8gb)
   let storage = '';
+  let ram = '';
   const storageMatches = Array.from(norm.matchAll(/\b(\d+)\s*(gb|tb)\b/gi));
   for (const m of storageMatches) {
     const val = Number(m[1]);
     const unit = m[2].toLowerCase();
-    // Distinguish storage (>= 32GB or TB) from RAM (<= 24GB)
+    // Distinguish storage (>= 32GB or TB) from RAM (2..24GB)
     if (unit === 'tb' || val >= 32) {
-      storage = `${val}${unit}`;
-      break;
+      if (!storage) storage = `${val}${unit}`;
+    } else if (unit === 'gb' && val >= 2 && val <= 24) {
+      if (!ram) ram = `${val}gb`;
+    }
+  }
+
+  // Footwear / apparel size (e.g. UK 9, US 10, EU 42, Size M/XL)
+  let size = '';
+  const numSizeMatch = norm.match(/\b(uk|us|eu|ind)[\s-]*(\d{1,2}(?:\.5)?)\b/i);
+  if (numSizeMatch) {
+    size = `${numSizeMatch[1].toLowerCase()}${numSizeMatch[2]}`;
+  } else {
+    const apparelSizeMatch = norm.match(/\bsize[\s:-]*(xs|s|m|l|xl|xxl|xxxl|2xl|3xl|\d{1,2})\b/i);
+    if (apparelSizeMatch) {
+      size = `size${apparelSizeMatch[1].toLowerCase()}`;
     }
   }
 
@@ -363,6 +378,8 @@ export function extractStructuredAttributes(rawTitle) {
     quantity,
     spf,
     storage,
+    ram,
+    size,
     packCount,
     colorGroups: Array.from(colorGroups),
     category,
@@ -396,10 +413,22 @@ export function isOptionalVolumeOrWeightToken(tok) {
   return /^\d+(?:\.\d+)?(?:ml|gm|gms|g|kg|l|oz|cm|mm|inch)$/i.test(String(tok || ''));
 }
 
+export function isSignificantModelNumber(tok) {
+  const s = String(tok || '').trim();
+  if (!/^\d{1,2}$/.test(s)) return false;
+  if (s === '07') return true;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 1 && n <= 25;
+}
+
 export function extractMatchTokens(rawTitle, { stripFluff = true } = {}) {
   const cleaned = stripFluff ? stripMarketingFluff(rawTitle) : decodeHtmlEntities(rawTitle);
   const norm = normalizeBrandAndAccents(cleaned)
     .replace(/\bspf[\s-]+(\d{1,3})\b/gi, 'spf$1')
+    .replace(/\b(?:up\s*to\s+)?\d+\s*(?:hours?|hrs?|days?|months?|years?|yrs?)\b/gi, ' ')
+    .replace(/\b(?:pack|set|combo)\s+of\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b(?:uk|us|eu|ind|size)[\s:-]*\d{1,2}(?:\.5)?\b/gi, ' ')
+    .replace(/\b\d+\s*(?:pcs|pieces?|units?|pairs?)\b/gi, ' ')
     .replace(/(\d+(?:\.\d+)?)\s+(gb|tb|mb|ml|gm|gms|g|kg|l|oz|cm|mm|hz|w|mah|inch)\b/gi, '$1$2')
     .replace(/(\d+)\.(\d+)(ml|gm|g|kg|oz|cm|mm|inch)\b/gi, '$1$2$3')
     .replace(/[()|]+/g, ' ')
@@ -408,7 +437,7 @@ export function extractMatchTokens(rawTitle, { stripFluff = true } = {}) {
   const rawTokens = norm
     .split(/\s+/)
     .map((tok) => PLURAL_NORM[tok] || tok)
-    .filter((tok) => tok.length >= 2 && !MATCH_STOPWORDS.has(tok))
+    .filter((tok) => (tok.length >= 2 || /^\d$/.test(tok)) && !MATCH_STOPWORDS.has(tok))
     .filter((tok) => !isInternalTrailingBatchCode(tok, rawTitle));
 
   return Array.from(new Set(rawTokens));
@@ -448,6 +477,14 @@ export function hasConflictingSpecs(attrsA, attrsB) {
   if (attrsA.storage && attrsB.storage && attrsA.storage !== attrsB.storage) {
     return true;
   }
+  // Reject mismatched RAM (e.g. 8gb vs 12gb)
+  if (attrsA.ram && attrsB.ram && attrsA.ram !== attrsB.ram) {
+    return true;
+  }
+  // Reject mismatched explicit size (e.g. uk9 vs uk10)
+  if (attrsA.size && attrsB.size && attrsA.size !== attrsB.size) {
+    return true;
+  }
   // Reject mismatched multi-pack counts (e.g. Pack of 2 vs Pack of 3)
   if (attrsA.packCount && attrsB.packCount && attrsA.packCount !== attrsB.packCount) {
     return true;
@@ -473,7 +510,7 @@ export function hasSpecificModelToken(rawTitle, brandHint = '') {
       !GENERIC_CATEGORY_WORDS.has(tok) &&
       !isOptionalVolumeOrWeightToken(tok) &&
       !/^spf\d+$/i.test(tok) &&
-      (tok.length >= 3 || /\d/.test(tok))
+      (tok.length >= 3 || isSignificantModelNumber(tok) || (/\d/.test(tok) && tok.length >= 2))
   );
 }
 
@@ -511,8 +548,8 @@ export function extractCanonicalProductIdentity(rawTitle, brandHint = '', extra 
     if (GENERIC_CATEGORY_WORDS.has(tok)) return false;
     if (isOptionalVolumeOrWeightToken(tok)) return false;
     if (/^spf\d+$/i.test(tok) || /^\d+(?:gb|tb)$/i.test(tok)) return false;
-    if (/^\d{1,2}$/.test(tok) && tok !== '07') return false;
-    return tok.length >= 3 || /\d/.test(tok);
+    if (/^\d{1,2}$/.test(tok) && !isSignificantModelNumber(tok)) return false;
+    return tok.length >= 3 || isSignificantModelNumber(tok) || /\d/.test(tok);
   });
 
   const specificFolded = Array.from(new Set(specificTokensRaw.map((t) => foldDoubleLetters(t)))).sort();
@@ -534,6 +571,7 @@ export function extractCanonicalProductIdentity(rawTitle, brandHint = '', extra 
     }
   }
   if (attrs.spf) keyParts.push(attrs.spf);
+  if (attrs.ram) keyParts.push(attrs.ram);
   if (attrs.storage) keyParts.push(attrs.storage);
   if (attrs.quantity) keyParts.push(attrs.quantity);
   if (attrs.packCount) keyParts.push(attrs.packCount);
@@ -681,16 +719,27 @@ export function scoreCanonicalProductMatch(sourceTitle, candidateTitle, options 
     compactCand.includes(brand);
   if (!brandMatched) return 0;
 
-  // Mandatory consumer numeric/model codes (exclude volume/weight, 5G/4G, small 1-2 digit numbers except '07', and SPF handled by attrs)
-  const numericTargets = targetTokens.filter((tok) => {
+  // Mandatory consumer numeric/model codes (including generation numbers 1..25 like iPhone 15 vs 14, Air Force 1 '07)
+  const isMandatoryNumericToken = (tok) => {
     if (!/\d/.test(tok) || /^(1|2|3|4|5)g$/i.test(tok)) return false;
     if (isOptionalVolumeOrWeightToken(tok)) return false;
     if (/^spf\d+$/i.test(tok)) return false;
-    if (/^[0-9]{1,2}$/.test(tok) && tok !== '07') return false;
+    if (/^\d{1,2}$/.test(tok) && !isSignificantModelNumber(tok)) return false;
     return true;
-  });
+  };
+  const numericTargets = targetTokens.filter(isMandatoryNumericToken);
+  const numericCands = candTokens.filter(isMandatoryNumericToken);
+
   for (const numTok of numericTargets) {
-    if (!candTokens.includes(numTok) && !compactCand.includes(numTok)) {
+    const exactOrCompact = /^\d{1,2}$/.test(numTok)
+      ? candTokens.includes(numTok)
+      : candTokens.includes(numTok) || compactCand.includes(numTok);
+    if (!exactOrCompact) {
+      return 0;
+    }
+  }
+  for (const numTok of numericCands) {
+    if (isSignificantModelNumber(numTok) && !targetTokens.includes(numTok)) {
       return 0;
     }
   }
@@ -721,7 +770,7 @@ export function scoreCanonicalProductMatch(sourceTitle, candidateTitle, options 
       !GENERIC_CATEGORY_WORDS.has(tok) &&
       !isOptionalVolumeOrWeightToken(tok) &&
       !/^spf\d+$/i.test(tok) &&
-      (tok.length >= 3 || (/\d/.test(tok) && (!/^[0-9]{1,2}$/.test(tok) || tok === '07')))
+      (tok.length >= 3 || isSignificantModelNumber(tok) || (/\d/.test(tok) && tok.length >= 2))
   );
   if (specificTargets.length === 0) return 0;
 
@@ -821,10 +870,12 @@ export function buildCanonicalComparisonResult({
   currentSite = '',
   currentSiteId = '',
   currentPrice = 0,
+  currentPriceVerified = false,
   currentUrl = '',
   currentInStock = true,
   currentImageUrl = '',
   verifiedOffers = [],
+  unverifiedOffers = [],
   unavailableOffers = [],
   retailerStatuses = [],
   freshnessWindowMs = 20 * 60 * 1000,
@@ -908,9 +959,9 @@ export function buildCanonicalComparisonResult({
     considerVerified(offer);
   }
 
-  // Include current page ONLY as its own retailer (never copied elsewhere) if its price is verified & in stock
+  // Include current page ONLY as its own retailer if the backend independently verified its price & URL
   const parsedCurrentPrice = Math.round(Number(currentPrice || 0));
-  if (normCurrentId && parsedCurrentPrice >= 50 && currentUrl && currentInStock !== false) {
+  if (normCurrentId && parsedCurrentPrice >= 50 && currentUrl && currentInStock !== false && currentPriceVerified === true) {
     considerVerified({
       storeId: normCurrentId,
       storeName: normCurrentName,
@@ -921,7 +972,7 @@ export function buildCanonicalComparisonResult({
       inStock: true,
       matchScore: 1,
       checkedAt: nowIso,
-      source: 'current',
+      source: 'current_verified',
     });
   }
 
@@ -929,6 +980,28 @@ export function buildCanonicalComparisonResult({
   const stores = Array.from(byStore.values()).sort(
     (a, b) => a.price - b.price || (b.isCurrent ? 1 : 0) - (a.isCurrent ? 1 : 0)
   );
+
+  // Isolate unverified offers separately (NEVER merged into verified stores or lowest-price math)
+  const unverifiedByStore = new Map();
+  for (const raw of unverifiedOffers) {
+    const storeId = normalizeStoreId(raw.storeId || raw.storeName);
+    if (!storeId || byStore.has(storeId)) continue;
+    const rawPrice = Math.round(Number(raw.price ?? raw.priceINR ?? 0));
+    if (!unverifiedByStore.has(storeId)) {
+      unverifiedByStore.set(storeId, {
+        storeId,
+        storeName: canonicalStoreNameFromId(storeId, raw.storeName),
+        matchedTitle: String(raw.matchedTitle || raw.productTitle || '').trim(),
+        reportedPrice: Number.isFinite(rawPrice) && rawPrice >= 50 ? rawPrice : null,
+        priceDisplay: Number.isFinite(rawPrice) && rawPrice >= 50 ? `₹${rawPrice.toLocaleString('en-IN')} (Unverified)` : 'Unverified',
+        url: String(raw.url || '').trim(),
+        priceVerified: false,
+        reason: String(raw.reason || 'Could not be independently verified by the backend').trim(),
+        checkedAt: raw.checkedAt || nowIso,
+      });
+    }
+  }
+  const normalizedUnverifiedOffers = Array.from(unverifiedByStore.values());
 
   // Deduplicate unavailable / uncertain listings (exclude any store that already has a verified listing)
   const unavailableByStore = new Map();
@@ -1084,6 +1157,7 @@ export function buildCanonicalComparisonResult({
       searchQueries: identity.searchQueries,
     },
     stores,
+    unverifiedOffers: normalizedUnverifiedOffers,
     unavailableStores,
     retailerStatuses: normalizedStatuses,
     checkedStores: checkedStatuses.map((s) => s.storeName),

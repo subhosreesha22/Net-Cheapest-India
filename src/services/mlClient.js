@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import { cacheGet, cacheSet } from './cache.js';
 import {
   computeLocalTextEmbedding,
+  getValidatedRfThreshold,
   localEvaluateModels,
   localMatchWithShap,
   localPredictPriceWithShap,
+  warmUpLocalMlEngine,
 } from './localMlEngine.js';
 import {
   CLIP_MODEL_ID,
@@ -14,7 +16,64 @@ import {
   embedTextWithTransformers,
   extractVisualFeaturesWithTransformers,
   getTransformersStatus,
+  warmUpTransformersModels,
 } from './transformersEngine.js';
+
+export { getValidatedRfThreshold };
+
+let mlWarmUpState = {
+  state: 'idle',
+  startedAt: null,
+  completedAt: null,
+  durationMs: null,
+  rfTrained: false,
+  xgbTrained: false,
+  validatedRfThreshold: 0.5,
+  error: null,
+};
+let mlWarmUpPromise = null;
+
+export async function warmUpMlPipeline() {
+  if (mlWarmUpState.state === 'ready') return mlWarmUpState;
+  if (!mlWarmUpPromise) {
+    const started = Date.now();
+    mlWarmUpState = {
+      ...mlWarmUpState,
+      state: 'warming',
+      startedAt: new Date(started).toISOString(),
+      error: null,
+    };
+    mlWarmUpPromise = (async () => {
+      try {
+        await warmUpTransformersModels();
+        const engineInfo = await warmUpLocalMlEngine();
+        const tfStatus = getTransformersStatus();
+        mlWarmUpState = {
+          state: tfStatus.sbert.loaded && tfStatus.clip.loaded && engineInfo.rfTrained ? 'ready' : 'degraded',
+          startedAt: mlWarmUpState.startedAt,
+          completedAt: new Date().toISOString(),
+          durationMs: Date.now() - started,
+          rfTrained: engineInfo.rfTrained,
+          xgbTrained: engineInfo.xgbTrained,
+          validatedRfThreshold: engineInfo.validatedRfThreshold,
+          error: null,
+        };
+      } catch (err) {
+        mlWarmUpState = {
+          ...mlWarmUpState,
+          state: 'degraded',
+          completedAt: new Date().toISOString(),
+          durationMs: Date.now() - started,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        mlWarmUpPromise = null;
+      }
+      return mlWarmUpState;
+    })();
+  }
+  return mlWarmUpPromise;
+}
 
 function getOptionalMlServiceUrl() {
   return (process.env.ML_SERVICE_URL || '').trim().replace(/\/+$/, '');
@@ -325,6 +384,8 @@ export async function checkMlServiceHealth() {
     fastApiConfigured: configured,
     fastApiConnected: Boolean(remote),
     fastApiDetails: remote || null,
+    warmUp: mlWarmUpState,
+    validatedRfThreshold: getValidatedRfThreshold(),
     inProcessTransformers: getTransformersStatus(),
   };
 }

@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${SQL_USER:-netcheapest}
-      POSTGRES_PASSWORD: ${SQL_PASSWORD:-changeme_strong_password}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
       POSTGRES_DB: ${SQL_DB_NAME:-netcheapest}
     ports:
       - "5432:5432"
@@ -43,9 +43,9 @@ services:
       SQL_HOST: postgres
       SQL_PORT: 5432
       SQL_USER: ${SQL_USER:-netcheapest}
-      SQL_PASSWORD: ${SQL_PASSWORD:-changeme_strong_password}
+      SQL_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
       SQL_ADMIN_USER: ${SQL_ADMIN_USER:-netcheapest}
-      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:-changeme_strong_password}
+      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:?Set SQL_ADMIN_PASSWORD in .env}
       SQL_DB_NAME: ${SQL_DB_NAME:-netcheapest}
       REDIS_URL: redis://redis:6379
       TRANSFORMERS_CACHE_DIR: /app/.cache/transformers
@@ -56,6 +56,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       PRICE_TRACK_CRON: ${PRICE_TRACK_CRON:-0 */6 * * *}
       APP_URL: ${APP_URL:-http://localhost:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
     depends_on:
       postgres:
         condition: service_healthy

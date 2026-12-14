@@ -1,7 +1,3 @@
-/**
- * NetCheapest Background Service Worker - Live Scraping & Verified Product URL Extractor
- */
-
 importScripts('utils/detector.js', 'utils/comparisonEngine.js');
 
 chrome.runtime.onInstalled.addListener(() => {

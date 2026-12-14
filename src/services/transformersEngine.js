@@ -16,17 +16,26 @@ export const CLIP_MODEL_ID = 'Xenova/clip-vit-base-patch32';
 let sbertPromise = null;
 let sbertReady = false;
 let sbertError = null;
+let sbertLoadTimeMs = null;
 
 let clipPromise = null;
 let clipReady = false;
 let clipError = null;
+let clipLoadTimeMs = null;
+
+let warmUpPromise = null;
+let warmUpState = 'idle';
+let warmUpDurationMs = null;
+let warmUpCompletedAt = null;
 
 async function getSbertExtractor() {
   if (!sbertPromise) {
+    const started = Date.now();
     sbertPromise = pipeline('feature-extraction', SBERT_MODEL_ID, { dtype: 'q8' })
       .then((ext) => {
         sbertReady = true;
         sbertError = null;
+        sbertLoadTimeMs = Date.now() - started;
         return ext;
       })
       .catch((err) => {
@@ -41,6 +50,7 @@ async function getSbertExtractor() {
 
 async function getClipVisionPipeline() {
   if (!clipPromise) {
+    const started = Date.now();
     clipPromise = Promise.all([
       AutoProcessor.from_pretrained(CLIP_MODEL_ID),
       CLIPVisionModelWithProjection.from_pretrained(CLIP_MODEL_ID, { dtype: 'q8' }),
@@ -48,6 +58,7 @@ async function getClipVisionPipeline() {
       .then(([processor, visionModel]) => {
         clipReady = true;
         clipError = null;
+        clipLoadTimeMs = Date.now() - started;
         return { processor, visionModel };
       })
       .catch((err) => {
@@ -58,6 +69,28 @@ async function getClipVisionPipeline() {
       });
   }
   return clipPromise;
+}
+
+export async function warmUpTransformersModels() {
+  if (sbertReady && clipReady) {
+    warmUpState = 'ready';
+    return getTransformersStatus();
+  }
+  if (!warmUpPromise) {
+    warmUpState = 'warming';
+    const started = Date.now();
+    warmUpPromise = Promise.allSettled([getSbertExtractor(), getClipVisionPipeline()])
+      .then(() => {
+        warmUpDurationMs = Date.now() - started;
+        warmUpCompletedAt = new Date().toISOString();
+        warmUpState = sbertReady && clipReady ? 'ready' : 'degraded';
+        return getTransformersStatus();
+      })
+      .finally(() => {
+        warmUpPromise = null;
+      });
+  }
+  return warmUpPromise;
 }
 
 function l2Normalize(values) {
@@ -198,16 +231,21 @@ export async function embedImageBase64WithTransformers(imageBase64, mimeType = '
 export function getTransformersStatus() {
   return {
     engine: 'transformers.js (@huggingface/transformers)',
+    warmUpState,
+    warmUpDurationMs,
+    warmUpCompletedAt,
     sbert: {
       model: SBERT_MODEL_ID,
       dimensions: 384,
       loaded: sbertReady,
+      loadTimeMs: sbertLoadTimeMs,
       error: sbertError,
     },
     clip: {
       model: CLIP_MODEL_ID,
       dimensions: 512,
       loaded: clipReady,
+      loadTimeMs: clipLoadTimeMs,
       error: clipError,
     },
   };
