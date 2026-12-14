@@ -1,0 +1,126 @@
+title_a,brand_a,price_a,store_a,title_b,brand_b,price_b,store_b,category,is_match
+"Apple iPhone 15 128GB Black","Apple",69900,"Amazon.in","APPLE iPhone 15 (Black, 128 GB)","Apple",68999,"Flipkart","Phones",1
+"Apple iPhone 15 128GB Black","Apple",69900,"Amazon.in","Apple iPhone 15 256GB Black","Apple",79900,"Flipkart","Phones",0
+"Apple iPhone 15 128GB Black","Apple",69900,"Amazon.in","Apple iPhone 15 Pro 128GB Black Titanium","Apple",127990,"Croma","Phones",0
+"Apple iPhone 15 128GB Blue","Apple",69900,"Croma","Apple iPhone 15 (128GB) - Blue","Apple",69499,"Reliance Digital","Phones",1
+"Apple iPhone 14 128GB Midnight","Apple",57999,"Flipkart","Apple iPhone 15 128GB Midnight","Apple",68999,"Amazon.in","Phones",0
+"Samsung Galaxy S24 5G 256GB Onyx Black","Samsung",79999,"Amazon.in","SAMSUNG Galaxy S24 5G (Onyx Black, 256 GB)","Samsung",78999,"Flipkart","Phones",1
+"Samsung Galaxy S24 5G 256GB Onyx Black","Samsung",79999,"Amazon.in","Samsung Galaxy S24 Ultra 5G 256GB Titanium Black","Samsung",129999,"Croma","Phones",0
+"Samsung Galaxy S24 5G 256GB Onyx Black","Samsung",79999,"Amazon.in","Samsung Galaxy S23 FE 5G 256GB Graphite","Samsung",41999,"Flipkart","Phones",0
+"Samsung Galaxy S23 5G 128GB Cream","Samsung",46999,"Flipkart","Samsung Galaxy S23 5G (Cream, 128GB)","Samsung",47999,"Croma","Phones",1
+"Samsung Galaxy M34 5G 128GB Prism Silver","Samsung",14999,"Amazon.in","Samsung Galaxy M34 5G (128GB, Prism Silver)","Samsung",15499,"Reliance Digital","Phones",1
+"OnePlus 12R 5G 16GB 256GB Iron Gray","OnePlus",45999,"Amazon.in","OnePlus 12R (Iron Gray, 256 GB, 16 GB RAM)","OnePlus",45490,"Reliance Digital","Phones",1
+"OnePlus 12R 5G 16GB 256GB Iron Gray","OnePlus",45999,"Amazon.in","OnePlus 12 5G 16GB 512GB Flowy Emerald","OnePlus",69999,"Amazon.in","Phones",0
+"OnePlus Nord CE 4 5G 128GB Dark Chrome","OnePlus",24999,"Amazon.in","OnePlus Nord CE 4 5G (Dark Chrome, 128 GB)","OnePlus",24499,"Croma","Phones",1
+"OnePlus Nord CE 4 5G 128GB Dark Chrome","OnePlus",24999,"Amazon.in","OnePlus Nord CE 3 Lite 5G 128GB Pastel Lime","OnePlus",17499,"Flipkart","Phones",0
+"Google Pixel 8 128GB Obsidian","Google",62999,"Flipkart","Google Pixel 8 5G (Obsidian, 128GB)","Google",63990,"Croma","Phones",1
+"Google Pixel 8 128GB Obsidian","Google",62999,"Flipkart","Google Pixel 8a 128GB Obsidian","Google",52999,"Flipkart","Phones",0
+"Nothing Phone 2a 5G 128GB Black","Nothing",23999,"Flipkart","Nothing Phone (2a) 5G Black 128 GB","Nothing",24499,"Croma","Phones",1
+"Nothing Phone 2a 5G 128GB Black","Nothing",23999,"Flipkart","Nothing Phone (2) 5G Dark Grey 256 GB","Nothing",36999,"Flipkart","Phones",0
+"Redmi Note 13 Pro 5G 256GB Midnight Black","Redmi",25999,"Flipkart","Redmi Note 13 Pro 5G (Midnight Black, 256GB)","Redmi",25499,"Amazon.in","Phones",1
+"Redmi Note 13 Pro 5G 256GB Midnight Black","Redmi",25999,"Flipkart","Redmi Note 13 5G 128GB Stealth Black","Redmi",16999,"Amazon.in","Phones",0
+"Apple AirPods Pro 2nd Generation USB-C","Apple",23900,"Amazon.in","Apple AirPods Pro (2nd Gen) with MagSafe USB-C","Apple",22990,"Croma","Audio",1
+"Apple AirPods Pro 2nd Generation USB-C","Apple",23900,"Amazon.in","Apple AirPods 3rd Generation Lightning","Apple",17900,"Flipkart","Audio",0
+"JBL Tune 770NC Adaptive Noise Cancelling Headphones","JBL",5999,"Amazon.in","JBL Tune 770NC Wireless Over Ear ANC Headphones","JBL",5499,"Flipkart","Audio",1
+"JBL Tune 770NC Adaptive Noise Cancelling Headphones","JBL",5999,"Amazon.in","JBL Tune 510BT Wireless On-Ear Headphones","JBL",2499,"Amazon.in","Audio",0
+"JBL Flip 6 Portable Bluetooth Speaker Black","JBL",9999,"Amazon.in","JBL Flip 6 Wireless Bluetooth Speaker (Black)","JBL",9499,"Croma","Audio",1
+"JBL Flip 6 Portable Bluetooth Speaker Black","JBL",9999,"Amazon.in","JBL Go 3 Portable Bluetooth Speaker Black","JBL",2799,"Flipkart","Audio",0
+"boAt Airdopes 141 Bluetooth TWS Earbuds","boAt",1099,"Amazon.in","boAt Airdopes 141 True Wireless Earbuds","boAt",999,"Flipkart","Audio",1
+"boAt Airdopes 141 Bluetooth TWS Earbuds","boAt",1099,"Amazon.in","boAt Rockerz 255 Pro+ Neckband Earphones","boAt",1199,"Amazon.in","Audio",0
+"boAt Nirvana Ion ANC Bluetooth Earbuds","boAt",2499,"Amazon.in","boAt Nirvana Ion ANC TWS Earbuds","boAt",2299,"Flipkart","Audio",1
+"Bose QuietComfort Ultra Wireless Headphones","Bose",35900,"Amazon.in","Bose QuietComfort Ultra Noise Cancelling Over-Ear Headphones","Bose",34990,"Croma","Audio",1
+"Bose QuietComfort Ultra Wireless Headphones","Bose",35900,"Amazon.in","Bose SoundLink Flex Bluetooth Speaker","Bose",14900,"Tata CLiQ","Audio",0
+"Sennheiser Momentum 4 Wireless Headphones Black","Sennheiser",27990,"Amazon.in","Sennheiser Momentum 4 Over-Ear ANC Headphones (Black)","Sennheiser",26990,"Tata CLiQ","Audio",1
+"Sennheiser Momentum 4 Wireless Headphones Black","Sennheiser",27990,"Amazon.in","Sennheiser HD 450BT Wireless Headphones Black","Sennheiser",7990,"Amazon.in","Audio",0
+"Marshall Emberton II Portable Bluetooth Speaker","Marshall",14999,"Amazon.in","Marshall Emberton II Wireless Speaker Black & Brass","Marshall",14499,"Croma","Audio",1
+"Marshall Emberton II Portable Bluetooth Speaker","Marshall",14999,"Amazon.in","Marshall Major IV Wireless On-Ear Headphones","Marshall",11999,"Flipkart","Audio",0
+"Nike Air Force 1 07 Men White Sneakers","Nike",7495,"Myntra","NIKE Air Force 1 '07 Sneakers For Men White","Nike",7195,"Flipkart","Shoes",1
+"Nike Air Force 1 07 Men White Sneakers","Nike",7495,"Myntra","Nike Court Vision Low Next Nature Sneakers","Nike",4995,"Ajio","Shoes",0
+"Nike Air Force 1 07 Men White Sneakers","Nike",7495,"Myntra","Nike Revolution 7 Running Shoes For Men","Nike",3695,"Flipkart","Shoes",0
+"Nike Downshifter 13 Men Running Shoes Black","Nike",4295,"Myntra","NIKE Downshifter 13 Running Shoes For Men (Black)","Nike",4095,"Ajio","Shoes",1
+"Nike Downshifter 13 Men Running Shoes Black","Nike",4295,"Myntra","Nike Pegasus 41 Running Shoes For Men Black","Nike",11895,"Myntra","Shoes",0
+"Nike Dunk Low Retro Men White Black Sneakers","Nike",8295,"Myntra","NIKE Dunk Low Retro Sneakers For Men","Nike",8295,"Ajio","Shoes",1
+"Nike Dunk Low Retro Men White Black Sneakers","Nike",8295,"Myntra","Nike Blazer Mid 77 Vintage Sneakers","Nike",7995,"Myntra","Shoes",0
+"Adidas Ultraboost Light Running Shoes Men","Adidas",13999,"Myntra","ADIDAS Ultraboost Light Men Running Shoes","Adidas",12999,"Tata CLiQ","Shoes",1
+"Adidas Ultraboost Light Running Shoes Men","Adidas",13999,"Myntra","Adidas Samba OG Classic Leather Sneakers","Adidas",10999,"Ajio","Shoes",0
+"Adidas Samba OG White Black Sneakers","Adidas",10999,"Ajio","ADIDAS Originals Samba OG Sneakers White","Adidas",10999,"Myntra","Shoes",1
+"Adidas Superstar Men White Casual Sneakers","Adidas",8999,"Flipkart","Adidas Originals Superstar Leather Sneakers White","Adidas",8499,"Tata CLiQ","Shoes",1
+"Adidas Superstar Men White Casual Sneakers","Adidas",8999,"Flipkart","Adidas Stan Smith Low Top Sneakers White","Adidas",7999,"Myntra","Shoes",0
+"Puma Palermo Lth Unisex Sneakers","Puma",6999,"Myntra","PUMA Palermo Leather Sneakers Unisex","Puma",6799,"Ajio","Shoes",1
+"Puma Palermo Lth Unisex Sneakers","Puma",6999,"Myntra","Puma Smashic Unisex Casual Sneakers","Puma",2299,"Flipkart","Shoes",0
+"Puma Velocity Nitro 3 Running Shoes","Puma",10999,"Ajio","PUMA Velocity Nitro 3 Men Running Shoes","Puma",10499,"Flipkart","Shoes",1
+"Puma Velocity Nitro 3 Running Shoes","Puma",10999,"Ajio","Puma Caven 2.0 Casual Sneakers","Puma",3499,"Myntra","Shoes",0
+"Campus First Men Running Shoes Navy","Campus",1399,"Flipkart","Campus First Running Shoes For Men (Navy)","Campus",1349,"Amazon.in","Shoes",1
+"Campus First Men Running Shoes Navy","Campus",1399,"Flipkart","Campus North Plus Men Running Shoes Navy","Campus",1199,"Flipkart","Shoes",0
+"Skechers Go Walk Flex Men Slip-On Shoes","Skechers",4999,"Amazon.in","SKECHERS Go Walk Flex Walking Shoes For Men","Skechers",4799,"Tata CLiQ","Shoes",1
+"Skechers Go Walk Flex Men Slip-On Shoes","Skechers",4999,"Amazon.in","Skechers Arch Fit Running Shoes Men","Skechers",6999,"Myntra","Shoes",0
+"New Balance 574 Core Unisex Sneakers Grey","New Balance",8999,"Myntra","NEW BALANCE 574 Core Classic Sneakers Grey","New Balance",8499,"Ajio","Shoes",1
+"New Balance 574 Core Unisex Sneakers Grey","New Balance",8999,"Myntra","New Balance 327 Lifestyle Sneakers Grey","New Balance",9499,"Tata CLiQ","Shoes",0
+"L'Oreal Paris Voluminous Panorama Waterproof Mascara Black","L'Oreal Paris",749,"Myntra","L'Oreal Paris Voluminous Panorama Waterproof Mascara - Black 9.9ml","L'Oreal Paris",769,"Ajio","Beauty",1
+"L'Oreal Paris Voluminous Panorama Waterproof Mascara Black","L'Oreal Paris",749,"Myntra","L'Oreal Paris Lash Paradise Waterproof Mascara Black","L'Oreal Paris",649,"Nykaa","Beauty",0
+"L'Oreal Paris Glycolic Bright 1.0% Serum 30ml","L'Oreal Paris",599,"Nykaa","L'Oreal Paris Glycolic Bright Serum 30 ml","L'Oreal Paris",569,"Tira Beauty","Beauty",1
+"L'Oreal Paris Glycolic Bright 1.0% Serum 30ml","L'Oreal Paris",599,"Nykaa","L'Oreal Paris Revitalift Hyaluronic Acid Serum 30ml","L'Oreal Paris",749,"Amazon.in","Beauty",0
+"Maybelline New York Lash Sensational Sky High Waterproof Mascara","Maybelline",679,"Nykaa","Maybelline Lash Sensational Sky High Mascara Waterproof Black","Maybelline",649,"Tira Beauty","Beauty",1
+"Maybelline New York Lash Sensational Sky High Waterproof Mascara","Maybelline",679,"Nykaa","Maybelline Colossal Waterproof Mascara Black","Maybelline",399,"Flipkart","Beauty",0
+"Maybelline Superstay Vinyl Ink Liquid Lipstick Lippy","Maybelline",719,"Myntra","Maybelline New York Superstay Vinyl Ink Liquid Lipstick - Lippy","Maybelline",699,"Tira Beauty","Beauty",1
+"Maybelline Superstay Vinyl Ink Liquid Lipstick Lippy","Maybelline",719,"Myntra","Maybelline Fit Me Matte Poreless Foundation 128","Maybelline",499,"Nykaa","Beauty",0
+"Minimalist 10% Niacinamide Face Serum 30ml","Minimalist",569,"Amazon.in","Minimalist Niacinamide 10% + Zinc Face Serum (30ml)","Minimalist",559,"Tira Beauty","Beauty",1
+"Minimalist 10% Niacinamide Face Serum 30ml","Minimalist",569,"Amazon.in","Minimalist 2% Salicylic Acid Face Serum 30ml","Minimalist",549,"Nykaa","Beauty",0
+"Minimalist SPF 50 PA++++ Multi Vitamin Sunscreen 50g","Minimalist",379,"Nykaa","Minimalist Invisible SPF 50 Sunscreen 50g","Minimalist",369,"Amazon.in","Beauty",1
+"Cetaphil Gentle Skin Cleanser 250ml","Cetaphil",645,"Amazon.in","Cetaphil Gentle Skin Cleanser Face Wash 250 ml","Cetaphil",629,"Tira Beauty","Beauty",1
+"Cetaphil Gentle Skin Cleanser 250ml","Cetaphil",645,"Amazon.in","Cetaphil Moisturising Cream 250g","Cetaphil",1099,"Nykaa","Beauty",0
+"Cetaphil Gentle Skin Cleanser 250ml","Cetaphil",645,"Amazon.in","Cetaphil Oily Skin Cleanser 125ml","Cetaphil",545,"Amazon.in","Beauty",0
+"Dot & Key Vitamin C + E Super Bright Sunscreen SPF 50 50g","Dot & Key",419,"Nykaa","Dot & Key Vitamin C+E Super Bright Sunscreen 50g","Dot & Key",399,"Amazon.in","Beauty",1
+"Dot & Key Vitamin C + E Super Bright Sunscreen SPF 50 50g","Dot & Key",419,"Nykaa","Dot & Key Watermelon Cooling Sunscreen SPF 50","Dot & Key",425,"Tira Beauty","Beauty",0
+"Lakme Absolute Blur Perfect Makeup Primer 30g","Lakme",649,"Myntra","Lakme Absolute Blur Perfect Primer 30 g","Lakme",619,"Flipkart","Beauty",1
+"Lakme Absolute Blur Perfect Makeup Primer 30g","Lakme",649,"Myntra","Lakme 9to5 Primer Matte Lipstick Rosy Sunday","Lakme",449,"Nykaa","Beauty",0
+"Apple MacBook Air M2 13.6 inch 8GB 256GB Midnight","Apple",89990,"Flipkart","Apple MacBook Air 13.6-inch M2 Chip 8GB 256GB (Midnight)","Apple",91900,"Croma","Laptops",1
+"Apple MacBook Air M2 13.6 inch 8GB 256GB Midnight","Apple",89990,"Flipkart","Apple MacBook Air M3 13.6 inch 16GB 512GB Midnight","Apple",134900,"Croma","Laptops",0
+"Apple MacBook Air M2 13.6 inch 8GB 256GB Midnight","Apple",89990,"Flipkart","Apple MacBook Pro 14 inch M3 512GB Space Grey","Apple",164900,"Reliance Digital","Laptops",0
+"HP Victus 15 Gaming Laptop Ryzen 5 5600H 16GB 512GB RTX 3050","HP",58990,"Amazon.in","HP Victus Ryzen 5 5600H 16GB RAM 512GB SSD RTX 3050 Laptop","HP",57990,"Flipkart","Laptops",1
+"HP Victus 15 Gaming Laptop Ryzen 5 5600H 16GB 512GB RTX 3050","HP",58990,"Amazon.in","HP Pavilion 14 Intel Core i5 16GB 512GB Thin Laptop","HP",62990,"Croma","Laptops",0
+"Lenovo IdeaPad Slim 3 Intel Core i5 12th Gen 16GB 512GB","Lenovo",47990,"Amazon.in","Lenovo IdeaPad Slim 3 12th Gen Core i5 16GB RAM 512GB SSD","Lenovo",46990,"Flipkart","Laptops",1
+"Lenovo IdeaPad Slim 3 Intel Core i5 12th Gen 16GB 512GB","Lenovo",47990,"Amazon.in","Lenovo ThinkPad E14 Core i5 13th Gen 16GB 512GB","Lenovo",69990,"Amazon.in","Laptops",0
+"ASUS Vivobook 16X Ryzen 5 5600H 16GB 512GB","ASUS",48990,"Flipkart","ASUS Vivobook 16X AMD Ryzen 5 5600H (16GB/512GB SSD)","ASUS",49990,"Croma","Laptops",1
+"ASUS Vivobook 16X Ryzen 5 5600H 16GB 512GB","ASUS",48990,"Flipkart","ASUS TUF Gaming F15 Core i5 RTX 2050 Laptop","ASUS",54990,"Amazon.in","Laptops",0
+"Dell Inspiron 15 3520 Core i5 12th Gen 8GB 512GB","Dell",46490,"Croma","Dell Inspiron 3520 15.6 inch Core i5 12th Gen 8GB 512GB","Dell",45990,"Amazon.in","Laptops",1
+"Apple Watch SE 2nd Gen GPS 44mm Midnight","Apple",29900,"Amazon.in","Apple Watch SE (2nd Gen) 44mm GPS Midnight Aluminium","Apple",28990,"Croma","Wearables",1
+"Apple Watch SE 2nd Gen GPS 44mm Midnight","Apple",29900,"Amazon.in","Apple Watch Series 9 GPS 45mm Midnight","Apple",41900,"Flipkart","Wearables",0
+"Samsung Galaxy Watch 6 44mm Bluetooth Graphite","Samsung",24999,"Amazon.in","SAMSUNG Galaxy Watch6 44mm BT Graphite Smartwatch","Samsung",23999,"Reliance Digital","Wearables",1
+"Samsung Galaxy Watch 6 44mm Bluetooth Graphite","Samsung",24999,"Amazon.in","Samsung Galaxy Fit 3 Fitness Band Graphite","Samsung",4999,"Flipkart","Wearables",0
+"Noise ColorFit Pro 5 Max AMOLED Smartwatch","Noise",4499,"Amazon.in","Noise ColorFit Pro 5 Max 1.96 AMOLED Smartwatch","Noise",4299,"Flipkart","Wearables",1
+"Noise ColorFit Pro 5 Max AMOLED Smartwatch","Noise",4499,"Amazon.in","Noise Pulse 2 Max Calling Smartwatch","Noise",1299,"Amazon.in","Wearables",0
+"Levi's Men 511 Slim Fit Blue Jeans","Levi's",2499,"Myntra","LEVI'S 511 Slim Fit Men Mid Rise Blue Jeans","Levi's",2399,"Ajio","Clothing",1
+"Levi's Men 511 Slim Fit Blue Jeans","Levi's",2499,"Myntra","Levi's Men 501 Original Straight Fit Jeans","Levi's",3499,"Tata CLiQ","Clothing",0
+"Levi's Men 511 Slim Fit Blue Jeans","Levi's",2499,"Myntra","Levi's Men Solid Cotton Polo T-Shirt Blue","Levi's",1299,"Myntra","Clothing",0
+"Allen Solly Men Solid Cotton Polo T-Shirt Navy","Allen Solly",899,"Amazon.in","Allen Solly Solid Navy Cotton Polo T-Shirt For Men","Allen Solly",849,"Myntra","Clothing",1
+"Allen Solly Men Solid Cotton Polo T-Shirt Navy","Allen Solly",899,"Amazon.in","Allen Solly Men Slim Fit Formal Trousers Navy","Allen Solly",1599,"Ajio","Clothing",0
+"U.S. Polo Assn. Men Solid Slim Fit Casual Shirt White","U.S. Polo Assn.",1599,"Myntra","US Polo Assn White Slim Fit Cotton Casual Shirt","U.S. Polo Assn.",1549,"Ajio","Clothing",1
+"U.S. Polo Assn. Men Solid Slim Fit Casual Shirt White","U.S. Polo Assn.",1599,"Myntra","U.S. Polo Assn. Men Sneakers White","U.S. Polo Assn.",2299,"Flipkart","Clothing",0
+"Zara Textured Double Breasted Blazer Black","Zara",5990,"Tata CLiQ","H&M Slim Fit Single Breasted Blazer Black","H&M",3999,"Myntra","Clothing",0
+"Philips Air Fryer HD9200/90 4.1L Black","Philips",6999,"Amazon.in","Philips Daily Collection HD9200/90 4.1L Air Fryer","Philips",6799,"Croma","Appliances",1
+"Philips Air Fryer HD9200/90 4.1L Black","Philips",6999,"Amazon.in","Philips Steam Iron GC1905 1440W","Philips",1499,"Flipkart","Appliances",0
+"Philips Air Fryer HD9200/90 4.1L Black","Philips",6999,"Amazon.in","Philips Air Fryer NA120/00 4.2L Black","Philips",5499,"Amazon.in","Appliances",0
+"Dyson V12 Detect Slim Absolute Cordless Vacuum Cleaner","Dyson",52900,"Amazon.in","Dyson V12 Detect Slim Absolute Vacuum Cleaner","Dyson",51900,"Croma","Appliances",1
+"Dyson V12 Detect Slim Absolute Cordless Vacuum Cleaner","Dyson",52900,"Amazon.in","Dyson Airwrap Multi-Styler Complete Long","Dyson",45900,"Tata CLiQ","Appliances",0
+"Prestige Iris 750W Mixer Grinder 4 Jars","Prestige",3199,"Amazon.in","Prestige Iris 750 Watt Mixer Grinder with 4 Jars","Prestige",3099,"Flipkart","Appliances",1
+"Prestige Iris 750W Mixer Grinder 4 Jars","Prestige",3199,"Amazon.in","Prestige Popular 5L Aluminium Pressure Cooker","Prestige",1699,"Amazon.in","Appliances",0
+"Mi Power Bank 3i 20000mAh 18W Fast Charging Black","Mi",2149,"Amazon.in","Xiaomi Mi Power Bank 3i 20000 mAh 18W Fast Charging","Mi",1999,"Flipkart","Accessories",1
+"Mi Power Bank 3i 20000mAh 18W Fast Charging Black","Mi",2149,"Amazon.in","Mi Power Bank 3i 10000mAh 18W Fast Charging","Mi",1299,"Flipkart","Accessories",0
+"Logitech MX Master 3S Wireless Performance Mouse Graphite","Logitech",8995,"Amazon.in","Logitech MX Master 3S Wireless Mouse (Graphite)","Logitech",8795,"Croma","Accessories",1
+"Logitech MX Master 3S Wireless Performance Mouse Graphite","Logitech",8995,"Amazon.in","Logitech M235 Wireless Optical Mouse Grey","Logitech",745,"Flipkart","Accessories",0
+"SanDisk Extreme Portable SSD 1TB USB-C","SanDisk",9299,"Amazon.in","SanDisk Extreme 1TB Portable External SSD USB 3.2","SanDisk",8999,"Croma","Accessories",1
+"SanDisk Extreme Portable SSD 1TB USB-C","SanDisk",9299,"Amazon.in","SanDisk Extreme Portable SSD 2TB USB-C","SanDisk",15999,"Amazon.in","Accessories",0
+"LITTLE GINNIE Plush Unicorn Soft Toy Pink 30cm","LITTLE GINNIE",449,"Amazon.in","LITTLE GINNIE Cotton Stuffed Unicorn Plush Soft Toy Pink","LITTLE GINNIE",429,"Flipkart","Toys",1
+"LITTLE GINNIE Plush Unicorn Soft Toy Pink 30cm","LITTLE GINNIE",449,"Amazon.in","LITTLE GINNIE Plush Elephant Soft Toy Grey 30cm","LITTLE GINNIE",459,"Flipkart","Toys",0
+"LITTLE GINNIE Plush Unicorn Soft Toy Pink 30cm","LITTLE GINNIE",449,"Amazon.in","LITTLE GINNIE Plush Teddy Bear Soft Toy Brown","LITTLE GINNIE",399,"Amazon.in","Toys",0
+"LEGO Classic Medium Creative Brick Box 10696","LEGO",2699,"Amazon.in","LEGO Classic 10696 Medium Creative Brick Box 484 Pieces","LEGO",2599,"Flipkart","Toys",1
+"LEGO Classic Medium Creative Brick Box 10696","LEGO",2699,"Amazon.in","LEGO Technic Lamborghini Huracan 42161","LEGO",4999,"Amazon.in","Toys",0
+"Hot Wheels 5 Car Pack Assorted Die-Cast","Hot Wheels",849,"Amazon.in","Hot Wheels 5-Car Gift Pack Die Cast Toy Cars","Hot Wheels",799,"Flipkart","Toys",1
+"Hot Wheels 5 Car Pack Assorted Die-Cast","Hot Wheels",849,"Amazon.in","Hot Wheels Monster Trucks Demolition Doubles 2-Pack","Hot Wheels",999,"Amazon.in","Toys",0
+"Casio G-Shock GA-2100-1A1DR Black Analog-Digital Watch","Casio",8995,"Tata CLiQ","CASIO G-Shock GA-2100-1A1DR Matte Black Watch","Casio",8795,"Myntra","Watches",1
+"Casio G-Shock GA-2100-1A1DR Black Analog-Digital Watch","Casio",8995,"Tata CLiQ","Casio Vintage A158WA-1DF Silver Digital Watch","Casio",1695,"Amazon.in","Watches",0
+"Titan Neo Iv Analog Black Dial Men Watch","Titan",5495,"Tata CLiQ","Titan Neo IV Black Dial Analog Watch For Men","Titan",5295,"Flipkart","Watches",1
+"Titan Neo Iv Analog Black Dial Men Watch","Titan",5495,"Tata CLiQ","Titan Raga Viva Rose Gold Dial Women Watch","Titan",6995,"Myntra","Watches",0
+"DailyObjects Pop MagSafe 10000mAh Power Bank","DailyObjects",3499,"Amazon.in","DailyObjects Pop Magnetic 10000mAh Wireless Power Bank","DailyObjects",3299,"Tata CLiQ","Accessories",1
+"DailyObjects Pop MagSafe 10000mAh Power Bank","DailyObjects",3499,"Amazon.in","DailyObjects Messenger Laptop Bag 14 inch","DailyObjects",2799,"Myntra","Accessories",0

@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-netcheapest}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:-changeme_strong_password}
+      POSTGRES_DB: ${SQL_DB_NAME:-netcheapest}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-netcheapest} -d ${SQL_DB_NAME:-netcheapest}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SQL_HOST: postgres
+      SQL_PORT: 5432
+      SQL_USER: ${SQL_USER:-netcheapest}
+      SQL_PASSWORD: ${SQL_PASSWORD:-changeme_strong_password}
+      SQL_ADMIN_USER: ${SQL_ADMIN_USER:-netcheapest}
+      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:-changeme_strong_password}
+      SQL_DB_NAME: ${SQL_DB_NAME:-netcheapest}
+      REDIS_URL: redis://redis:6379
+      TRANSFORMERS_CACHE_DIR: /app/.cache/transformers
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PRICE_TRACK_CRON: ${PRICE_TRACK_CRON:-0 */6 * * *}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - transformers_cache:/app/.cache/transformers
+
+volumes:
+  pg_data:
+  redis_data:
+  transformers_cache:

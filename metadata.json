@@ -1,0 +1,6 @@
+{
+  "name": "NetCheapest India",
+  "description": "Indian retail INR price comparison hub, visual product search, and Chrome extension for tracking lowest prices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
