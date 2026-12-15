@@ -21,6 +21,32 @@ function isSafeHttpUrl(raw) {
   }
 }
 
+function normalizePastedUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+function looksLikeDirectImageUrl(raw) {
+  const url = normalizePastedUrl(raw);
+  if (!isSafeHttpUrl(url)) return false;
+  try {
+    const parsed = new URL(url);
+    const p = parsed.pathname.toLowerCase();
+    if (/\.(jpe?g|png|webp|gif|avif|bmp|jfif)$/i.test(p)) return true;
+    if (/media-amazon\.com\/images\/|rukminim\d*\.flixcart\.com\/image\/|assets\.myntassets\.com\/|images-static\.nykaa\.com\//i.test(url)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function compressImageToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -83,15 +109,18 @@ export function VisualSearchSection() {
   const [result, setResult] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
 
+  const [previewBroken, setPreviewBroken] = useState(false);
+
   const fileInputRef = useRef(null);
   const lensFormRef = useRef(null);
   const lensFileInputRef = useRef(null);
   const lensLinkRef = useRef(null);
   const autoTriggeredRef = useRef(false);
 
+  const normalizedInputUrl = normalizePastedUrl(imageUrlInput);
   const safeLensUrl =
-    imageUrlInput.trim() && imageUrlInput.trim().startsWith('https://')
-      ? `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(imageUrlInput.trim())}`
+    normalizedInputUrl && looksLikeDirectImageUrl(normalizedInputUrl)
+      ? `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(normalizedInputUrl)}`
       : '';
 
   const submitFileToGoogleLens = useCallback((file) => {
@@ -110,11 +139,12 @@ export function VisualSearchSection() {
 
   const executeVisualCompare = useCallback(async (params) => {
     const hasBase64 = Boolean(params.base64 && params.base64.trim());
-    const hasUrl = Boolean(params.url && params.url.trim());
+    const normalizedUrl = normalizePastedUrl(params.url);
+    const hasUrl = Boolean(normalizedUrl && isSafeHttpUrl(normalizedUrl));
     const hasTitle = Boolean(params.title && params.title.trim().length >= 4);
 
     if (!hasBase64 && !hasUrl && !hasTitle) {
-      setErrorMessage('Upload a product photo, paste an HTTPS image link, or enter a product title first.');
+      setErrorMessage('Upload a product photo, paste a product or image link, or enter a product title first.');
       setIsRateLimited(false);
       return;
     }
@@ -132,7 +162,8 @@ export function VisualSearchSection() {
         body: JSON.stringify({
           imageBase64: hasBase64 ? params.base64 : undefined,
           mimeType: hasBase64 ? params.mime || 'image/jpeg' : undefined,
-          imageUrl: !hasBase64 && hasUrl ? params.url?.trim() : undefined,
+          imageUrl: hasUrl ? normalizedUrl : undefined,
+          productUrl: hasUrl ? normalizedUrl : undefined,
           productTitle: (params.title || '').trim(),
           brand: (params.brand || '').trim(),
           currentPrice: numericPrice > 0 ? numericPrice : undefined,
@@ -223,26 +254,16 @@ export function VisualSearchSection() {
     }
 
     setSelectedFile(file);
-    setImageUrlInput('');
     setErrorMessage('');
     setIsRateLimited(false);
     setLensRedirected(false);
-    setResult(null);
+    setPreviewBroken(false);
 
     try {
       const { dataUrl, mime } = await compressImageToDataUrl(file);
       setImageBase64(dataUrl);
       setMimeType(mime);
       setPreviewSrc(dataUrl);
-      // Automatically search this product picture inside NetCheapest and render results on the web page
-      executeVisualCompare({
-        base64: dataUrl,
-        mime,
-        title: productTitle,
-        brand: productBrand,
-        price: currentPriceInput,
-        site: currentSite,
-      });
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Could not process that product photo.'
@@ -260,7 +281,7 @@ export function VisualSearchSection() {
       setLensRedirected(true);
       return;
     }
-    setErrorMessage('Upload a product screenshot or paste an HTTPS product image link first.');
+    setErrorMessage('Upload a product screenshot or paste a direct HTTPS product image link first.');
   };
 
   const handleSubmit = (e) => {
@@ -280,9 +301,12 @@ export function VisualSearchSection() {
     setSelectedFile(null);
     setImageBase64('');
     setMimeType('');
-    setImageUrlInput('');
-    setPreviewSrc('');
-    setResult(null);
+    setPreviewBroken(false);
+    if (normalizedInputUrl && looksLikeDirectImageUrl(normalizedInputUrl)) {
+      setPreviewSrc(normalizedInputUrl);
+    } else {
+      setPreviewSrc('');
+    }
     setErrorMessage('');
     setIsRateLimited(false);
     setLensRedirected(false);
@@ -398,13 +422,14 @@ export function VisualSearchSection() {
                   }}
                 />
 
-                {previewSrc ? (
+                {previewSrc && !previewBroken ? (
                   <div className="p-3 flex items-center gap-4">
                     <div className="w-24 h-28 rounded-xl overflow-hidden bg-white border border-[#EAE4EC] shrink-0 flex items-center justify-center">
                       <img
                         src={previewSrc}
                         alt="Reference product preview"
                         referrerPolicy="no-referrer"
+                        onError={() => setPreviewBroken(true)}
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -417,8 +442,9 @@ export function VisualSearchSection() {
                             : 'Reference image ready'}
                       </p>
                       <p className="text-xs text-[#6B627A] leading-relaxed">
-                        Results appear directly on this page, or open Google Lens anytime for visual
-                        matches.
+                        {imageUrlInput.trim()
+                          ? 'Photo and link attached together. Click Search Picture Here to compare prices.'
+                          : 'You can also paste a product link or price below, then click Search Picture Here.'}
                       </p>
                     </div>
                   </div>
@@ -431,42 +457,62 @@ export function VisualSearchSection() {
                       Drop a product screenshot or click to upload
                     </p>
                     <p className="text-xs text-[#756B84] mt-1">
-                      Automatically identifies the product and searches matching Indian stores right
-                      here
+                      Upload a photo, paste a product or image link below, or use both together
                     </p>
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Or paste HTTPS product image URL */}
+            {/* Product page link or HTTPS image URL (works standalone or alongside an uploaded photo) */}
             <div>
               <label
                 htmlFor="visual-image-url"
                 className="block text-xs font-semibold text-[#3C3448] mb-1.5"
               >
-                Or paste product image URL (HTTPS)
+                Product link or image URL (optional)
               </label>
               <div className="flex items-center gap-2 bg-[#FAF8F6] rounded-xl px-3 py-2 border border-[#ECE6EE] focus-within:border-[#9E8CC7]">
                 <Link2 className="w-4 h-4 text-[#796E88] shrink-0" />
                 <input
                   id="visual-image-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={imageUrlInput}
                   onChange={(e) => {
                     const val = e.target.value;
                     setImageUrlInput(val);
                     setLensRedirected(false);
-                    if (val.trim().startsWith('https://')) {
-                      setSelectedFile(null);
-                      setImageBase64('');
-                      setMimeType('');
-                      setPreviewSrc(val.trim());
+                    setErrorMessage('');
+                    const normalized = normalizePastedUrl(val);
+                    if (!imageBase64) {
+                      if (normalized && looksLikeDirectImageUrl(normalized)) {
+                        setPreviewBroken(false);
+                        setPreviewSrc(normalized);
+                      } else {
+                        setPreviewSrc('');
+                      }
                     }
                   }}
-                  placeholder="https://example.com/product-photo.jpg"
+                  placeholder="https://www.amazon.in/... or https://.../photo.jpg"
                   className="w-full bg-transparent text-xs text-[#26212C] placeholder:text-[#8E849C] focus:outline-none"
                 />
+                {imageUrlInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageUrlInput('');
+                      if (!imageBase64) {
+                        setPreviewSrc('');
+                        setPreviewBroken(false);
+                      }
+                    }}
+                    aria-label="Clear link"
+                    className="text-[#8E849C] hover:text-[#3C3448] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 

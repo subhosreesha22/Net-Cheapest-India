@@ -105,9 +105,10 @@ function setCachedVisualResult(key, data) {
 }
 function buildVisualCacheKey(params) {
   const imgDigest = params.imageBase64 ? crypto.createHash("sha256").update(params.imageBase64.slice(0, 65536)).digest("hex").slice(0, 16) : params.imageUrl ? crypto.createHash("sha256").update(params.imageUrl.trim()).digest("hex").slice(0, 16) : "noimg";
+  const linkDigest = params.productUrl ? crypto.createHash("sha256").update(params.productUrl.trim()).digest("hex").slice(0, 12) : "nolink";
   const normTitle = params.cleanTitle.toLowerCase().replace(/\s+/g, " ").trim();
   const normSite = params.currentSite.toLowerCase().trim();
-  return `${normTitle}|${normSite}|${params.currentPrice}|${imgDigest}`;
+  return `${normTitle}|${normSite}|${params.currentPrice}|${imgDigest}|${linkDigest}`;
 }
 function isQuotaOrRateLimitError(err) {
   const msg = err instanceof Error ? err.message : String(err || "");
@@ -188,38 +189,48 @@ async function tryGroundedVisualComparison(ai, userParts) {
   if (Date.now() < groundingCooldownUntil) {
     return { response: null, groundingRateLimited: true };
   }
-  try {
-    const timeoutPromise = new Promise((resolve) => {
-      setTimeout(() => resolve(null), 8500);
-    });
-    const genPromise = ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: [
-        {
-          role: "user",
-          parts: userParts
-        }
-      ],
-      config: {
-        tools: [{ googleSearch: {} }],
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+  const models = [
+    { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, timeoutMs: 9500 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, timeoutMs: 8500 },
+  ];
+  for (let i = 0; i < models.length; i += 1) {
+    const attempt = models[i];
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: attempt.model,
+          contents: [
+            {
+              role: "user",
+              parts: userParts
+            }
+          ],
+          config: {
+            tools: [{ googleSearch: {} }],
+            thinkingConfig: { thinkingLevel: attempt.thinkingLevel }
+          }
+        }),
+        attempt.timeoutMs,
+        null
+      );
+      if (response) {
+        return { response, groundingRateLimited: false };
       }
-    });
-    const response = await Promise.race([genPromise, timeoutPromise]);
-    if (!response) {
-      return { response: null, groundingRateLimited: false };
+    } catch (err) {
+      if (isQuotaOrRateLimitError(err)) {
+        groundingCooldownUntil = Date.now() + GROUNDING_COOLDOWN_MS;
+        return { response: null, groundingRateLimited: true };
+      }
+      if (isTransientUpstreamError(err) && i < models.length - 1) {
+        continue;
+      }
+      if (isTransientUpstreamError(err)) {
+        return { response: null, groundingRateLimited: false };
+      }
+      throw normalizeUpstreamGeminiError(err);
     }
-    return { response, groundingRateLimited: false };
-  } catch (err) {
-    if (isQuotaOrRateLimitError(err)) {
-      groundingCooldownUntil = Date.now() + GROUNDING_COOLDOWN_MS;
-      return { response: null, groundingRateLimited: true };
-    }
-    if (isTransientUpstreamError(err)) {
-      return { response: null, groundingRateLimited: false };
-    }
-    throw normalizeUpstreamGeminiError(err);
   }
+  return { response: null, groundingRateLimited: false };
 }
 async function identifyProductWithoutGrounding(ai, imageBase64, mimeType, cleanTitle) {
   if (Date.now() < plainGeminiCooldownUntil) {
@@ -247,21 +258,26 @@ Respond with ONLY a valid JSON object (no markdown):
 }`;
   parts.push({ text: identifyPrompt });
   const attempts = [
-    { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 0 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, delayBeforeMs: 600 }
+    { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW, delayBeforeMs: 0, timeoutMs: 11000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL, delayBeforeMs: 250, timeoutMs: 10000 }
   ];
   for (let i = 0; i < attempts.length; i += 1) {
     const attempt = attempts[i];
     if (attempt.delayBeforeMs > 0) await sleep(attempt.delayBeforeMs);
     try {
-      const response = await ai.models.generateContent({
-        model: attempt.model,
-        contents: [{ role: "user", parts }],
-        config: {
-          responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: attempt.thinkingLevel }
-        }
-      });
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: attempt.model,
+          contents: [{ role: "user", parts }],
+          config: {
+            responseMimeType: "application/json",
+            thinkingConfig: { thinkingLevel: attempt.thinkingLevel }
+          }
+        }),
+        attempt.timeoutMs,
+        null
+      );
+      if (!response) continue;
       const parsed = extractJsonObject(response.text || "");
       if (parsed) return parsed;
     } catch (err) {
@@ -477,6 +493,142 @@ async function fetchSafeRemoteImage(rawUrl) {
     mimeType
   };
 }
+function isLikelyImageAssetUrl(rawUrl) {
+  const safe = sanitizeHttpUrl(rawUrl);
+  if (!safe) return false;
+  try {
+    const parsed = new URL(safe);
+    const p = parsed.pathname.toLowerCase();
+    if (/\.(jpe?g|png|webp|gif|avif|bmp|jfif)$/i.test(p)) return true;
+    if (/media-amazon\.com\/images\/|rukminim\d*\.flixcart\.com\/image\/|assets\.myntassets\.com\/|images-static\.nykaa\.com\/|cdn\.shopify\.com\/s\/files\//i.test(safe)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+function deriveProductHintFromUrl(rawUrl) {
+  const safe = sanitizeHttpUrl(rawUrl);
+  if (!safe) return { storeId: "", storeName: "", slugTitle: "" };
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const storeId = normalizeStoreId(host);
+    const storeName = storeId ? canonicalStoreNameFromId(storeId, host) : host.split(".")[0];
+    const segments = parsed.pathname
+      .split("/")
+      .map((s) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      })
+      .filter(Boolean);
+    const genericSeg = new Set([
+      "dp", "gp", "product", "products", "p", "buy", "item", "pn", "prn", "pd",
+      "ref", "s", "search", "catalog", "bath-and-body", "men", "women", "kids",
+      "home", "beauty", "electronics", "fashion", "shoes", "mobiles",
+    ]);
+    let bestSlug = "";
+    for (const seg of segments) {
+      const lower = seg.toLowerCase();
+      if (genericSeg.has(lower)) continue;
+      if (/^(?:b0[a-z0-9]{8}|itm[a-z0-9]+|p-mp\d+|\d{4,}|ref=.*)$/i.test(seg)) continue;
+      const readable = seg.replace(/[-_+]+/g, " ").replace(/[^a-zA-Z0-9\s.'&]/g, " ").replace(/\s+/g, " ").trim();
+      if (readable.split(" ").length >= 2 && readable.length > bestSlug.length) {
+        bestSlug = readable;
+      }
+    }
+    return { storeId, storeName, slugTitle: bestSlug.slice(0, 160) };
+  } catch {
+    return { storeId: "", storeName: "", slugTitle: "" };
+  }
+}
+async function extractContextFromProductPageUrl(rawUrl) {
+  const safe = sanitizeHttpUrl(rawUrl);
+  if (!safe) return null;
+  const derived = deriveProductHintFromUrl(safe);
+  const result = {
+    url: safe,
+    storeId: derived.storeId,
+    storeName: derived.storeName,
+    title: derived.slugTitle,
+    price: 0,
+    imageUrl: "",
+    verified: false,
+  };
+  try {
+    const verified = await withTimeout(
+      verifyRetailerOfferOnServer({
+        url: safe,
+        storeId: derived.storeId || "",
+        storeName: derived.storeName || "",
+      }),
+      5000,
+      null
+    );
+    if (verified && verified.verified) {
+      result.verified = true;
+      if (verified.storeId) result.storeId = verified.storeId;
+      if (verified.storeName) result.storeName = verified.storeName;
+      if (verified.matchedTitle && verified.matchedTitle.length >= 4) {
+        result.title = cleanSeoTitle(verified.matchedTitle);
+      }
+      if (verified.price > 0) result.price = verified.price;
+      if (verified.imageUrl) result.imageUrl = sanitizeHttpUrl(verified.imageUrl);
+      return result;
+    }
+  } catch {
+    // Non-fatal: fall through to lightweight metadata check or slug hint
+  }
+  try {
+    const res = await withTimeout(
+      safeExternalFetch(safe, {
+        method: "GET",
+        timeoutMs: 4200,
+        maxRedirects: 3,
+        headers: {
+          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+      }),
+      4500,
+      null
+    );
+    if (res && res.ok) {
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (ct.includes("html")) {
+        const html = (await res.text()).slice(0, 120000);
+        const ogTitle =
+          html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{4,220})["']/i)?.[1] ||
+          html.match(/<meta[^>]+content=["']([^"']{4,220})["'][^>]+property=["']og:title["']/i)?.[1] ||
+          html.match(/<title[^>]*>([^<]{4,220})<\/title>/i)?.[1] ||
+          "";
+        const ogImage =
+          html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+          html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i)?.[1] ||
+          "";
+        const metaPrice =
+          html.match(/<meta[^>]+property=["'](?:product|og):price:amount["'][^>]+content=["']([^"']+)["']/i)?.[1] || "";
+        if (ogTitle && !/robot|captcha|access denied|attention required/i.test(ogTitle)) {
+          const cleanedOg = cleanSeoTitle(
+            ogTitle.replace(/\s*[-|:]\s*(?:Buy|Online|Amazon\.in|Flipkart|Myntra|Ajio|Nykaa|Tira|Croma|Tata CLiQ).*$/i, "")
+          );
+          if (cleanedOg.length >= 4) result.title = cleanedOg;
+        }
+        const safeOgImg = sanitizeHttpUrl(ogImage);
+        if (safeOgImg) result.imageUrl = safeOgImg;
+        const parsedMetaPrice = parseINRNumber(metaPrice);
+        if (parsedMetaPrice >= 50) result.price = parsedMetaPrice;
+      }
+    }
+  } catch {
+    // Non-fatal: slug hint remains available
+  }
+  return result;
+}
 function buildStoreFallbackSearchUrl(storeName, query) {
   const lower = storeName.toLowerCase();
   const q = encodeURIComponent(query.trim());
@@ -649,14 +801,16 @@ async function startServer() {
       }
       const body = req.body || {};
       const productTitle = String(body.productTitle || "").trim().slice(0, 260);
-      const cleanTitle = cleanSeoTitle(productTitle);
+      let cleanTitle = cleanSeoTitle(productTitle);
       const brandHint = String(body.brand || "").trim().slice(0, 80);
-      const currentSite = String(body.currentSite || "").trim().slice(0, 80);
-      const currentPrice = parseINRNumber(body.currentPrice);
-      const rawImageUrl = typeof body.imageUrl === "string" ? body.imageUrl.trim() : "";
+      let currentSite = String(body.currentSite || "").trim().slice(0, 80);
+      let currentPrice = parseINRNumber(body.currentPrice);
+      const rawImageUrl = sanitizeHttpUrl(typeof body.imageUrl === "string" ? body.imageUrl.trim() : "");
+      const rawProductUrl = sanitizeHttpUrl(typeof body.productUrl === "string" ? body.productUrl.trim() : "") || rawImageUrl;
       let imageBase64 = "";
       let mimeType = "";
       let imageFetchNote = "";
+      let effectiveRemoteImageUrl = "";
       if (typeof body.imageBase64 === "string" && body.imageBase64.trim()) {
         const rawB64 = body.imageBase64.trim();
         const dataUriMatch = rawB64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
@@ -678,9 +832,9 @@ async function startServer() {
         }
         imageBase64 = stripped;
         mimeType = candidateMime;
-      } else if (!rawImageUrl && cleanTitle.length < 4) {
+      } else if (!rawImageUrl && !rawProductUrl && cleanTitle.length < 4) {
         res.status(400).json({
-          error: "Please upload a product photo, paste an HTTPS product image URL, or enter a product title.",
+          error: "Please upload a product photo, paste a product or image URL, or enter a product title.",
           code: "MISSING_INPUT"
         });
         return;
@@ -690,7 +844,8 @@ async function startServer() {
         currentSite,
         currentPrice,
         imageBase64,
-        imageUrl: rawImageUrl
+        imageUrl: rawImageUrl,
+        productUrl: rawProductUrl
       });
       const cached = getCachedVisualResult(cacheKey);
       if (cached) {
@@ -704,19 +859,70 @@ async function startServer() {
         return;
       }
       const computePromise = (async () => {
-        if (!imageBase64 && rawImageUrl) {
-          try {
-            const fetched = await fetchSafeRemoteImage(rawImageUrl);
-            imageBase64 = fetched.base64;
-            mimeType = fetched.mimeType;
-          } catch (imgErr) {
-            if (cleanTitle.length >= 4) {
-              imageFetchNote = imgErr instanceof Error ? imgErr.message : "Image CDN restricted server download";
+        // Support BOTH uploaded photo + product link (or product/image link alone) without ever failing on webpage links
+        const pastedLink = rawProductUrl || rawImageUrl;
+        let linkedPageContext = null;
+        if (pastedLink) {
+          const looksLikeImg = isLikelyImageAssetUrl(pastedLink);
+          if (looksLikeImg) {
+            effectiveRemoteImageUrl = pastedLink;
+            if (!imageBase64) {
+              try {
+                const fetched = await fetchSafeRemoteImage(pastedLink);
+                imageBase64 = fetched.base64;
+                mimeType = fetched.mimeType;
+              } catch (imgErr) {
+                if (cleanTitle.length >= 4) {
+                  imageFetchNote = imgErr instanceof Error ? imgErr.message : "Image CDN restricted server download";
+                } else {
+                  // URL might actually be a webpage rather than a direct image; try extracting product page metadata
+                  linkedPageContext = await extractContextFromProductPageUrl(pastedLink);
+                  if (!linkedPageContext?.title) {
+                    throw imgErr;
+                  }
+                }
+              }
+            }
+          } else {
+            // Treat as product page URL (or unknown URL that might redirect to an image or HTML product page)
+            if (!imageBase64) {
+              try {
+                const fetched = await fetchSafeRemoteImage(pastedLink);
+                imageBase64 = fetched.base64;
+                mimeType = fetched.mimeType;
+                effectiveRemoteImageUrl = pastedLink;
+              } catch {
+                linkedPageContext = await extractContextFromProductPageUrl(pastedLink);
+              }
             } else {
-              throw imgErr;
+              // User uploaded a photo AND provided a product link: extract store/title/price hints from the link safely
+              linkedPageContext = await extractContextFromProductPageUrl(pastedLink);
             }
           }
         }
+
+        if (linkedPageContext) {
+          if (!cleanTitle && linkedPageContext.title) {
+            cleanTitle = cleanSeoTitle(linkedPageContext.title);
+          }
+          if (!currentSite && linkedPageContext.storeName) {
+            currentSite = linkedPageContext.storeName;
+          }
+          if (!currentPrice && linkedPageContext.price > 0) {
+            currentPrice = linkedPageContext.price;
+          }
+          if (!imageBase64 && linkedPageContext.imageUrl) {
+            effectiveRemoteImageUrl = linkedPageContext.imageUrl;
+            try {
+              const fetchedOg = await fetchSafeRemoteImage(linkedPageContext.imageUrl);
+              imageBase64 = fetchedOg.base64;
+              mimeType = fetchedOg.mimeType;
+            } catch {
+              // Non-fatal: continue with extracted product title & link context
+            }
+          }
+        }
+
         const ai = new GoogleGenAI({
           apiKey,
           httpOptions: {
@@ -725,13 +931,14 @@ async function startServer() {
         });
         const contextLines = [
           cleanTitle ? `Product title: "${cleanTitle}"` : "",
+          linkedPageContext?.url ? `Reference product page URL: ${linkedPageContext.url}` : "",
           currentSite ? `Current site: ${currentSite}` : "",
           currentPrice > 0 ? `Current price: ${formatINR(currentPrice)} (${currentPrice} INR)` : ""
         ].filter(Boolean).join("\n");
         const prompt = `You are a live Indian e-commerce & quick-commerce price comparison engine for NetCheapest India.
 
 TASK:
-1. ${imageBase64 ? "Examine the product image (and context if given) to identify the EXACT brand, model, variant/capacity, and color." : "Analyze the exact product title (brand, model, variant/capacity, color)."}
+1. ${imageBase64 ? "Examine the product image (and context/URL if given) to identify the EXACT brand, model, variant/capacity, and color." : "Analyze the exact product title and URL context (brand, model, variant/capacity, color)."}
 2. Use Google Search to find live INR selling prices for this EXACT SAME product across Indian sites:
    - Quick-commerce: Zepto (zepto.com), Blinkit (blinkit.com), Swiggy Instamart, BigBasket
    - Marketplaces: Amazon.in, Flipkart, Myntra, Ajio, Tata CLiQ, Nykaa, Nykaa Fashion, JioMart, Meesho
@@ -785,7 +992,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
         const visualOpts = {
           sourceImageBase64: imageBase64,
           sourceMimeType: mimeType,
-          sourceImageUrl: rawImageUrl
+          sourceImageUrl: effectiveRemoteImageUrl || (isLikelyImageAssetUrl(rawImageUrl) ? rawImageUrl : "")
         };
 
         if (isGenericTitleWithImage) {
