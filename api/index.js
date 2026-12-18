@@ -1,6 +1,9 @@
-export default function handler(req, res) {
-  return res.status(200).json({
-    status: "ok",
-    message: "Vercel API is working"
-  });
+import { startServer } from "../server.js";
+
+let appPromise;
+
+export default async function handler(req, res) {
+  appPromise ??= startServer();
+  const app = await appPromise;
+  return app(req, res);
 }

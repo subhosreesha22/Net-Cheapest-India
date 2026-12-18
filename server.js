@@ -747,7 +747,7 @@ function isAllowedCorsOrigin(originHeader, req) {
   return false;
 }
 
-async function startServer() {
+export async function startServer() {
   const app = express();
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "8mb" }));
@@ -2367,6 +2367,9 @@ Respond with ONLY a valid JSON object (no markdown fences):
     }
   });
 
+    if (process.env.VERCEL) {
+    return app;
+  }
   startScheduledPriceTracker(fetchDirectIndianStoreMatches);
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -2394,4 +2397,6 @@ Respond with ONLY a valid JSON object (no markdown fences):
       });
   });
 }
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
