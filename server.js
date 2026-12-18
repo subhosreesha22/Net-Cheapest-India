@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import swaggerUi from "swagger-ui-express";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { createServer as createViteServer } from "vite";
 import { openApiSpec } from "./src/openapi.js";
 import { cacheGet, cacheSet, getCacheStats } from "./src/services/cache.js";
 import {
@@ -2372,6 +2371,7 @@ Respond with ONLY a valid JSON object (no markdown fences):
   }
   startScheduledPriceTracker(fetchDirectIndianStoreMatches);
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
